@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: ios-ipa-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   GOPROXY: https://proxy.golang.org,direct
@@ -35,11 +35,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 优先自托管 xcode-27，公有 macOS 标签作为备选，任一成功即可产出 IPA
-        runner: [xcode-27, macos-26, macos-15-intel, macos-15]
+        # 单 runner 串行构建，避免多标签同时排队互相挤占 macOS 队列
+        runner: [macos-15]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
