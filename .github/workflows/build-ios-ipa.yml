@@ -32,9 +32,14 @@ env:
 
 jobs:
   ios:
-    # 与主构建 workflow 一致，使用 xcode-27（公有 macos-15 经常排队失败）
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        # xcode-27 与主构建一致（larger runner）；macos-15 作公有备选
+        runner: [xcode-27, macos-15]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    continue-on-error: ${{ matrix.runner == 'macos-15' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,6 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "Runner label: ${{ matrix.runner }}"
           xcode-select -p
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
@@ -87,7 +93,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: meiguo-ios-unsigned
+          name: meiguo-ios-unsigned-${{ matrix.runner }}
           path: dist/ios/*
           if-no-files-found: error
           retention-days: 14
