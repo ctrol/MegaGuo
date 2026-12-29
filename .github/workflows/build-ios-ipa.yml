@@ -35,11 +35,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # xcode-27 与主构建一致（larger runner）；macos-15 作公有备选
-        runner: [xcode-27, macos-15]
+        # 多标签并行竞争公有 macOS runner，任一成功即可产出 IPA
+        runner: [macos-26, macos-15-intel, macos-15]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    continue-on-error: ${{ matrix.runner == 'macos-15' }}
+    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
