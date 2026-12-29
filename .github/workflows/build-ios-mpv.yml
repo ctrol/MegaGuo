@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ios, macos, iossimulator]
-    runs-on: xcode-27
+        platform: [ios]
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
