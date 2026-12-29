@@ -6,6 +6,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
@@ -363,6 +364,12 @@ abstract class AppRepository {
   Future<void> reportUsage(String version) async {}
   Future<bool> sourceDevices(String source, {bool register = false}) async =>
       true;
+  Future<Map<String, dynamic>> btResolve(
+    String address, {
+    int fileIndex = -1,
+  }) async => throw AppFailure(tr('当前环境不支持 BT 播放'));
+  Future<Map<String, dynamic>> btStatus(String hash) async => const {};
+  Future<bool> btCancel(String hash) async => false;
   Future<SourceAccount> sourceAccount(String source) async =>
       const SourceAccount();
   Future<SliderCaptcha> sourceAccountCaptcha(String source) async =>
@@ -1113,6 +1120,52 @@ class NativeRepository extends AppRepository {
         await Future.wait([clearRun(), send('clearDiagnostics')]);
       },
     );
+  }
+
+  static const _btChannel = MethodChannel('megaguo/bt');
+
+  @override
+  Future<Map<String, dynamic>> btResolve(
+    String address, {
+    int fileIndex = -1,
+  }) async {
+    if (Platform.isIOS) {
+      final response = await _btChannel.invokeMapMethod<String, dynamic>(
+        'resolve',
+        {'address': address, 'fileIndex': fileIndex},
+      );
+      if (response == null || response['ok'] != true) {
+        throw AppFailure(response?['error']?.toString() ?? tr('BT 播放失败'));
+      }
+      return Map<String, dynamic>.from(response['data'] as Map? ?? const {});
+    }
+    return _call({
+      'action': 'btResolve',
+      'url': address,
+      'fileIndex': fileIndex,
+    });
+  }
+
+  @override
+  Future<Map<String, dynamic>> btStatus(String hash) async {
+    if (Platform.isIOS) {
+      final response = await _btChannel.invokeMapMethod<String, dynamic>(
+        'status',
+        {'hash': hash},
+      );
+      return Map<String, dynamic>.from(response ?? const {});
+    }
+    return _call({'action': 'btStatus', 'token': hash});
+  }
+
+  @override
+  Future<bool> btCancel(String hash) async {
+    if (Platform.isIOS) {
+      return await _btChannel.invokeMethod<bool>('cancel', {'hash': hash}) ??
+          false;
+    }
+    final result = await _call({'action': 'btCancel', 'token': hash});
+    return result['ok'] == true;
   }
 
   Future<Map<String, dynamic>> _call(Map<String, dynamic> input) async {

@@ -328,8 +328,8 @@ Future<void> main() async {
   SourceSite.install(const [SourceSite('fixture', '离线测试', '')]);
   final mode = ui.PlatformDispatcher.instance.defaultRouteName;
   final external = await getExternalStorageDirectory();
-  if (external == null || !external.path.contains('/com.guoapp.bench/')) {
-    throw StateError('Use a dedicated com.guoapp.bench installation');
+  if (external == null || !external.path.contains('/com.megaguo.bench/')) {
+    throw StateError('Use a dedicated com.megaguo.bench installation');
   }
   final fixtures = Directory('${external.path}/video-fixture');
   await fixtures.create(recursive: true);
@@ -467,9 +467,8 @@ Future<void> main() async {
     }
     store.dispose();
     label.value = '播放测试完成';
-    final native = await const MethodChannel(
-      'guoapp/timing-probe',
-    ).invokeListMethod<String>('collect');
+    final native = await const MethodChannel('megaguo/timing-probe')
+        .invokeListMethod<String>('collect');
     if (native == null || native.isEmpty) {
       throw StateError('Missing timing probe');
     }

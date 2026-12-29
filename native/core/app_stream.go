@@ -46,6 +46,8 @@ type nativeStreamAsset struct {
 	kind          string
 	address       string
 	localFile     string
+	btHash        string
+	btFile        int
 	data          []byte
 	contentType   string
 	total         int64
@@ -487,6 +489,10 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
 	writer.Header().Set("Cache-Control", "no-store")
+	if asset.btHash != "" {
+		stream.nativeServeBT(ctx, writer, request, asset)
+		return
+	}
 	if len(session.cencKey) > 0 && asset.kind == "media" && (session.cencAuto || request.URL.Query().Get("decrypt") == "1") {
 		stream.nativeServeDecrypted(ctx, writer, request, session, asset)
 		return

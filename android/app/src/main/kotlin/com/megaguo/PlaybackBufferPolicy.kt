@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 internal class PlaybackBufferPolicy {
     private var previousInterruptionMs = -1L

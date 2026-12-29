@@ -359,7 +359,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _checkTempDirectory() async {
     var step = 'create';
     try {
-      final directory = await Directory.systemTemp.createTemp('guoapp-');
+      final directory = await Directory.systemTemp.createTemp('megaguo-');
       try {
         final file = File.fromUri(directory.uri.resolve('probe'));
         step = 'write';

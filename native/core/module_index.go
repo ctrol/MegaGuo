@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,16 +22,19 @@ const (
 	moduleFetchTimeout = 10 * time.Second
 )
 
+//go:embed all:module_data
+var embeddedModuleIndexFS embed.FS
+
 var (
 	moduleIndexAddresses = []string{
-		"https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://cdn.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
-		"https://fastly.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
-		"https://testingcf.jsdelivr.net/gh/guoapp-modules/index@main/index.json",
-		"https://gh-proxy.org/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://gh-proxy.com/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
-		"https://ghfast.top/https://raw.githubusercontent.com/guoapp-modules/index/main/index.json",
+		"https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
+		"https://cdn.jsdelivr.net/gh/ctrol/MegaGuo@main/modules/index.json",
+		"https://fastly.jsdelivr.net/gh/ctrol/MegaGuo@main/modules/index.json",
+		"https://testingcf.jsdelivr.net/gh/ctrol/MegaGuo@main/modules/index.json",
+		"https://gh-proxy.org/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
+		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
+		"https://ghfast.top/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
 	}
 	moduleFileAddresses = []string{
 		"https://raw.githubusercontent.com/%s/%s/%s",
@@ -42,7 +47,8 @@ var (
 		"https://ghfast.top/https://raw.githubusercontent.com/%s/%s/%s",
 	}
 	moduleIndexRepo = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
-	moduleIndexTag  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	moduleIndexTag  = regexp.MustCompile(`^(v\d+\.\d+\.\d+|main)$`)
+	moduleIndexPath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	moduleIndexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -55,6 +61,7 @@ type moduleIndexEntry struct {
 	Adult       bool              `json:"adult"`
 	Repo        string            `json:"repo"`
 	Tag         string            `json:"tag"`
+	Path        string            `json:"path,omitempty"`
 	SHA256      map[string]string `json:"sha256"`
 	Bundled     bool              `json:"bundled,omitempty"`
 }
@@ -62,7 +69,16 @@ type moduleIndexEntry struct {
 func (entry moduleIndexEntry) usable() bool {
 	return entry.API >= moduleMinAPIVersion && entry.API <= moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) &&
+		(entry.Path == "" || moduleIndexPath.MatchString(entry.Path) && !strings.Contains(entry.Path, "..")) &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
+}
+
+func localModuleIndex() ([]moduleIndexEntry, error) {
+	raw, err := embeddedModuleIndexFS.ReadFile("module_data/index.json")
+	if err != nil {
+		return nil, err
+	}
+	return parseModuleIndex(raw)
 }
 
 func prefersIndexEntry(candidate, existing moduleIndexEntry) bool {
@@ -188,7 +204,19 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 func (engine *nativeEngine) moduleStore(ctx context.Context) (map[string]any, error) {
 	entries, _, err := engine.moduleIndex(ctx)
 	bundled := bundledIndexEntries()
-	if err != nil && len(bundled) == 0 {
+	if err != nil {
+		local, localErr := localModuleIndex()
+		if localErr == nil {
+			bundledIDs := map[string]bool{}
+			for _, item := range bundled {
+				bundledIDs[item.ID] = true
+			}
+			entries = slices.DeleteFunc(local, func(item moduleIndexEntry) bool {
+				return bundledIDs[item.ID]
+			})
+		}
+	}
+	if err != nil && len(bundled) == 0 && len(entries) == 0 {
 		return nil, err
 	}
 	items := append(bundled, entries...)
@@ -209,7 +237,11 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 	}
 	entries, mirror, err := engine.moduleIndex(ctx)
 	if err != nil {
-		return nil, err
+		local, localErr := localModuleIndex()
+		if localErr != nil {
+			return nil, err
+		}
+		entries, mirror = local, 0
 	}
 	for _, entry := range entries {
 		if entry.ID != id {
@@ -229,10 +261,14 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 }
 
 func (engine *nativeEngine) fetchIndexedFile(ctx context.Context, entry moduleIndexEntry, mirror int, name string, limit int) ([]byte, error) {
+	filePath := name
+	if entry.Path != "" {
+		filePath = strings.Trim(entry.Path, "/") + "/" + name
+	}
 	var failures []string
 	for offset := range moduleFileAddresses {
 		pattern := moduleFileAddresses[(mirror+offset)%len(moduleFileAddresses)]
-		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, name), limit)
+		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, filePath), limit)
 		if err == nil {
 			sum := sha256.Sum256(data)
 			if hex.EncodeToString(sum[:]) == entry.SHA256[name] {

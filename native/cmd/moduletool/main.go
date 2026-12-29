@@ -53,7 +53,7 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		flag.PrintDefaults()
 	}
-	dataFlag := flag.String("data", "", "数据目录，默认在用户缓存目录的 guoapp-moduletool/<模块标识>")
+	dataFlag := flag.String("data", "", "数据目录，默认在用户缓存目录的 megaguo-moduletool/<模块标识>")
 	fresh := flag.Bool("fresh", false, "运行前清空数据目录")
 	traceDir := flag.String("trace", "", "把模块发出的每个请求和响应写到这个目录")
 	raw := flag.Bool("raw", false, "输出完整 JSON")
@@ -78,7 +78,7 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		data = filepath.Join(cache, "guoapp-moduletool", manifest.ID)
+		data = filepath.Join(cache, "megaguo-moduletool", manifest.ID)
 	}
 	if *fresh {
 		if err := os.RemoveAll(data); err != nil {

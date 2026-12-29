@@ -67,7 +67,7 @@ endfunction()
 set(LIBMPV_SRC "${CMAKE_BINARY_DIR}/libmpv")
 duanju_native_archive(
   "mpv-dev-x86_64-20261111-git-bcde6b93cc.7z"
-  "https://github.com/Xanerix/guoapp/releases/download/windows-native-deps/mpv-dev-x86_64-20261111-git-bcde6b93cc.7z"
+  "https://github.com/ctrol/megaguo/releases/download/windows-native-deps/mpv-dev-x86_64-20261111-git-bcde6b93cc.7z"
   "273c079b11ea5575822f972756f4c9a71149a5c10130353abeb8586738938452"
   "${LIBMPV_SRC}"
   "libmpv-2.dll" "libmpv.dll.a" "include/mpv/client.h" "include/mpv/render.h"
@@ -77,7 +77,7 @@ file(COPY "${LIBMPV_SRC}/include/mpv/" DESTINATION "${LIBMPV_SRC}/include")
 set(VULKAN_LOADER_SRC "${CMAKE_BINARY_DIR}/vulkan-loader")
 duanju_native_archive(
   "ANGLE-v1.0.1.7z"
-  "https://github.com/Xanerix/guoapp/releases/download/windows-native-deps/ANGLE-v1.0.1.7z"
+  "https://github.com/ctrol/megaguo/releases/download/windows-native-deps/ANGLE-v1.0.1.7z"
   "cc5911bb15d596fd5a2b362613ad35b7093b427117269a7359054a65746a5f9a"
   "${VULKAN_LOADER_SRC}"
   "vulkan-1.dll"

@@ -1,4 +1,4 @@
-import com.guoapp.PlaybackBufferPolicy;
+import com.megaguo.PlaybackBufferPolicy;
 
 public class PlaybackBufferPolicyCheck {
     private static int checks;

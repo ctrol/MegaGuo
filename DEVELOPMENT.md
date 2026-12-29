@@ -14,7 +14,7 @@ Flutter `3.47.9`、Dart `3.12+`、Go `1.24.1+`、Python `3.10+`。
 
 ## 调试运行
 
-本仓库不含任何站源代码。站源是运行时加载的 JS 模块，调试时把模块文件夹放进数据目录的 `modules` 下（见[站源模块](#站源模块)）；仓库里的 `native/module_example/jsexample` 是只返回假数据的示例模块，不访问网络、不能播放，用来调试界面。
+本仓库的站源以 JS 模块形式放在 `modules/source/<id>/`，索引为 `modules/index.json`；调试时把模块文件夹放进数据目录的 `modules` 下（见[站源模块](#站源模块)）；`modules/source/jsexample` 与 `native/module_example/jsexample` 是只返回假数据的示例模块，不访问网络、不能播放，用来调试界面。
 
 Flutter 运行前必须先编译对应平台 / 架构的 Go 核心：
 
@@ -37,7 +37,7 @@ python3 scripts/build_ios.py --core-only [--simulator]
 python3 scripts/build_ios.py --export-options /path/to/ExportOptions.plist
 ~~~
 
-产物在 `dist/android`、`dist/windows`、`dist/ios`、`dist/macos`，以 `guoapp-` 开头。Windows 同时出便携 zip 和 Inno Setup 安装包（`windows/installer/setup.iss`，简体中文语言文件取自 Inno Setup 官方仓库），安装包以包名为 AppId，默认装到 `%LOCALAPPDATA%\Programs\<包名>`，安装时可提权改为所有用户，卸载窗口先显示「卸载选项」页（插在卸载进度窗口里），勾选「同时清除本地数据」才删除 `%APPDATA%\<包名>`（含默认下载目录），默认保留；静默卸载不删。缓存目录 `%LOCALAPPDATA%\<包名>` 卸载时总是删除。macOS 出 arm64 + x86_64 通用 dmg；dmg 的安装窗口（背景图、图标位置、隐藏工具栏）由 `dmgbuild` 写入 `.DS_Store`，打包机需要 `pip install dmgbuild Pillow`，没装时会退回普通镜像并提示。默认 ad-hoc 签名，从网络下载的 dmg 在其他 Mac 上首次打开会被 Gatekeeper 拦一次（右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/小果影视.app`）。有 Developer ID 时用 `package_release.py --platform macos --identity "Developer ID Application: ..."` 重新打包并公证，才能免掉这一步。本机 Android 签名读 `android/key.properties`（不入库）。
+产物在 `dist/android`、`dist/windows`、`dist/ios`、`dist/macos`，以 `megaguo-` 开头。Windows 同时出便携 zip 和 Inno Setup 安装包（`windows/installer/setup.iss`，简体中文语言文件取自 Inno Setup 官方仓库），安装包以包名为 AppId，默认装到 `%LOCALAPPDATA%\Programs\<包名>`，安装时可提权改为所有用户，卸载窗口先显示「卸载选项」页（插在卸载进度窗口里），勾选「同时清除本地数据」才删除 `%APPDATA%\<包名>`（含默认下载目录），默认保留；静默卸载不删。缓存目录 `%LOCALAPPDATA%\<包名>` 卸载时总是删除。macOS 出 arm64 + x86_64 通用 dmg；dmg 的安装窗口（背景图、图标位置、隐藏工具栏）由 `dmgbuild` 写入 `.DS_Store`，打包机需要 `pip install dmgbuild Pillow`，没装时会退回普通镜像并提示。默认 ad-hoc 签名，从网络下载的 dmg 在其他 Mac 上首次打开会被 Gatekeeper 拦一次（右键「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/魅果.app`）。有 Developer ID 时用 `package_release.py --platform macos --identity "Developer ID Application: ..."` 重新打包并公证，才能免掉这一步。本机 Android 签名读 `android/key.properties`（不入库）。
 
 其他脚本：`generate_brand_assets.py` 从 `brand_icon.svg` 生成各平台图标；`clear_app_data.py`、`clear_catalog_cache.py` 清理 Windows 上的应用数据和剧库缓存。
 
@@ -77,6 +77,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 | `lib/ui` | 界面：主题、导航壳、各页面、播放器、公共组件 |
 | `lib` | 逻辑层：FFI、站源目录、播放、下载、本地存储与用户 |
 | `native/core`、`native/bridge` | Go 运行时（缓存、下载、播放代理）及 C ABI |
+| `modules` | 本项目站源模块源码 `source/`、索引 `index.json`、打包产物 `packages/` 与索引发布脚本 `build_index.py` |
 | `native/module_example` | 示例站源模块（假数据，不访问网络） |
 | `android`、`windows`、`ios`、`macos` | 平台工程与资源 |
 | `packages/media_kit_libs_windows_video` | 本地覆盖的 Windows 媒体依赖插件 |
@@ -85,14 +86,14 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 
 ## 站源模块
 
-站源是运行时加载的 JS 模块，当前支持模块接口第 `1` 版与第 `2` 版（清单里的 `api` 填 `1` 或 `2`，使用 `dynamicHosts` 等第 2 版能力须填 `2`）。
+站源是运行时加载的 JS 模块，当前支持模块接口第 `1`、`2`、`3` 版（清单里的 `api` 填 `1`、`2` 或 `3`；`dynamicHosts` 等第 2 版能力须填 `2`，`torrent` 等第 3 版能力须填 `3`）。
 
 - 位置：数据目录下的 `modules/<模块标识>/`，应用启动时加载。Windows 的数据目录是 `%APPDATA%\<包名>`，便携版是程序旁的 `userdata`。
 - 文件：`manifest.json` 与 `main.js`，写法参照 `native/module_example/jsexample`。
 - 安装包：zip，`manifest.json` 和 `main.js` 放在根目录或唯一的一层文件夹里，其余文件忽略，整包不超过 8 MB。在「模块」页里从文件或地址安装，同一标识覆盖旧版本，标识或别名与其他站源重复时拒绝安装；安装和卸载不用重启。
-- 模块商店：读取 GitHub 组织 guoapp-modules 的 `index` 仓库里的 `index.json`（先 raw.githubusercontent.com，失败依次切换 jsDelivr 与 GitHub 代理镜像），按其中的仓库和标签下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。模块的发版和上架方式见该组织的 `template` 与 `index` 仓库。
-- 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。官方包内置红果，来自私有仓库 guoapp-modules/hongguo，CI 用 Secret `HONGGUO_DEPLOY_KEY`（只读部署密钥）检出到 `bundled-modules/hongguo`。
-- 内置模块云更新：应用启动后在后台静默检查内置模块的云更新（`native/core/module_cloud_update.go`，不受「启动时检查更新」开关影响，用户主动卸载的不装回）。检查或下载失败后分别等待 30 秒、2 分钟、10 分钟重试，校验失败不连续重试。距离上次检查满 6 小时后回到前台会复查，重新安装内置站源时立即复查。管理员可通过模块「已安装」页的刷新按钮同时检查内置云更新与在线仓库，在线模块仍需确认安装。地址在编译期由环境变量 `MODULE_UPDATE_URL`（逗号分隔，未设时回退 `UPDATE_SERVER_URL`，即先走日本 VPS 反代再切 Cloudflare Worker）和签名公钥 `MODULE_UPDATE_PUBLIC_KEY`（Base64 编码的 32 字节 Ed25519 公钥）经 `scripts/app_build.py` 注入 Go。客户端请求 `GET /v1/modules/<id>/latest.json`（带请求头 `X-App-Client: guoapp`）按支持的 `api` 槽位从高到低匹配，远端版本更高时下载 zip 并核对 SHA-256、Ed25519 签名与包内 `api` 槽位一致性，校验通过后原子热替换并保留模块状态。Worker（`worker/`）提供同构的 `GET` 分发与带 `Authorization: Bearer <MODULE_PUBLISH_TOKEN>` 的 `PUT` 上传接口，包体存于 D1 表 `module_packages`。
+- 模块商店：读取本项目 `modules/index.json`（先 raw.githubusercontent.com/ctrol/MegaGuo，失败依次切换 jsDelivr 与 GitHub 代理镜像，再退回编进核心的 `native/core/module_data/index.json`），按索引里的 `repo`、`tag`、`path` 下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。把模块源码放到 `modules/source/<id>/` 后运行 `python3 modules/build_index.py` 生成索引与 `modules/packages/` 下的 zip；加 `--publish` 可用 `MODULE_UPDATE_URL`、`MODULE_PUBLISH_TOKEN` 与 `MODULE_SIGNING_KEY` 发布 Ed25519 签名的内置模块云更新包（公钥由 `MODULE_UPDATE_PUBLIC_KEY` 注入客户端），`python3 modules/build_index.py --keygen` 生成密钥对。
+- 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。未显式指定 `--bundle` 与 `BUNDLED_MODULES` 时，`scripts/app_build.py` 自动把 `modules/source/` 下的全部模块内置进核心。
+- 内置模块云更新：应用启动后在后台静默检查内置模块的云更新（`native/core/module_cloud_update.go`，不受「启动时检查更新」开关影响，用户主动卸载的不装回）。检查或下载失败后分别等待 30 秒、2 分钟、10 分钟重试，校验失败不连续重试。距离上次检查满 6 小时后回到前台会复查，重新安装内置站源时立即复查。管理员可通过模块「已安装」页的刷新按钮同时检查内置云更新与在线仓库，在线模块仍需确认安装。地址在编译期由环境变量 `MODULE_UPDATE_URL`（逗号分隔，未设时回退 `UPDATE_SERVER_URL`，即先走日本 VPS 反代再切 Cloudflare Worker）和签名公钥 `MODULE_UPDATE_PUBLIC_KEY`（Base64 编码的 32 字节 Ed25519 公钥）经 `scripts/app_build.py` 注入 Go。客户端请求 `GET /v1/modules/<id>/latest.json`（带请求头 `X-App-Client: megaguo`）按支持的 `api` 槽位从高到低匹配，远端版本更高时下载 zip 并核对 SHA-256、Ed25519 签名与包内 `api` 槽位一致性，校验通过后原子热替换并保留模块状态。Worker（`worker/`）提供同构的 `GET` 分发与带 `Authorization: Bearer <MODULE_PUBLISH_TOKEN>` 的 `PUT` 上传接口，包体存于 D1 表 `module_packages`。
 - 清单：`id`（小写字母、数字、`_`、`-`，最长 32 个字符，须与文件夹同名）、`name`、`version`、`description`、`runtime`（只支持 `js`）、`api`（支持 `1` 或 `2`）、`adult`（必填，是否限制级内容，`true` 或 `false`）、`hosts`（允许请求的静态域名，`*.example.com` 匹配子域名）、`dynamicHosts`（可选，需 `api: 2`，支持 `discovered` 导航页背书模式与 `script` 脚本注册模式：`mode`、`sources`（`discovered` 必填，支持域名、`*.suffix` 或精确 `https://` URL 前缀，且须已被 `hosts` 覆盖）、`max`（默认 `4`，上限 `8`）、`httpsOnly`（默认 `true`）、`includeSubdomains`（默认 `false`））、`capabilities`（可选能力，见下表）、`rankings`（榜单列表，每项 `id`、`name`、`description`）、`searchCategories`（可选搜索分类列表，需声明 `search` 能力，每项 `id`、`name`）。`mediaAuthPaths`（声明 `mediaAuth` 时必填，见下表）。其余可选字段对应站源描述：`allowEmptyCatalog`、`group`、`groupName`、`entryName`、`skipVipPrompt`、`aliases`、`hostSuffixes`、`baseUrl`、`noHostRotation`、`keepDetailEpisodes`、`continuousFeed`、`browserFingerprint`。
 - 入口：`main.js` 是 CommonJS，用 `module.exports` 导出 `categories(force)`、`catalogPage(page, category)`、`detail(sourceId)`、`resolveMedia(task)`，以及可选的 `validCategory(category)`。`categories` 只取到部分分类时返回 `{ items, incomplete: true }`，应用稍后会重取；`catalogPage` 和 `search` 返回 `{ items, hasMore, warning }`，有剧集又有 `warning` 时作为提示显示。函数必须同步返回，不能是异步函数。需要用户登录时抛出带 `loginRequired = true` 属性的 `Error`。
 - 内容分类：`categories(force)` 返回 `[{ id, name, children? }]`，也可用前述 `items` 包装。`children` 是可选的二级分类数组，每项为 `{ id, name }`，不再往下嵌套。接口 `1` 和 `2` 都可用；旧客户端忽略 `children`，所以父分类也要能独立列出内容。搜索用的 `searchCategories` 仍为单级。
@@ -117,6 +118,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
   | `metadata` | `needsExtraMetadata(drama)`、`extraMetadata(drama, sourceId)`，返回要合并的剧集字段（`id` 须与原剧相同）或 `null` |
   | `catalogState` | `catalogState()`、`restoreCatalogState(state)`，状态由应用随目录缓存保存 |
   | `mediaAuth` | `mediaAuthorization(address, referer)`，返回 `{ header, value }`，附加到清单域名下、路径以 `mediaAuthPaths` 某项开头的媒体请求上；`rejectMediaAuthorization(address, value)` 在该凭证被站点拒绝时调用，随后重取一次 |
+  | `torrent`（需 `api: 3`） | `resolveMedia` 可返回 `magnet`（或 `infoHash`）与 `fileIndex`；宿主按 BT 任务接管并返回本机 HTTP Range 播放地址，不把磁力当成普通网络请求。宿主 `host.torrentStatus(hash)` 返回只读进度与文件信息，不开放创建或删除种子的写权限 |
 
 - 宿主：全局对象 `host` 提供：
   - 标识：`source`、`dramaId(sourceId)`、`chapterId(sourceId, key)`。
@@ -134,10 +136,18 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 - 并发：同一个模块会有多个互不共享变量的实例同时执行，跨调用的数据放进状态或缓存；读改写的过程用 `host.exclusive` 包起来，它不可重入，嵌套调用会抛错。
 - 调试：在 `native` 下执行 `go run ./cmd/moduletool [选项] <模块目录> <命令>`，真实访问站点。
   - 命令：`search <关键词> [分类]`、`catalog [分类]`、`detail <剧 ID>`、`play <剧 ID> [集数]`（解析播放并试读开头，CENC 走解密地址），剧 ID 可省略站源前缀；也可以直接传一个或多个请求 JSON，例如 `{"action":"seasons","drama":{"id":"jsexample:1"}}`。
-  - 数据目录默认在用户缓存目录的 `guoapp-moduletool/<模块标识>`，跨次保留状态和缓存，避免每次重新注册设备；`-fresh` 清空后再跑，`-data <目录>` 指定位置。
+  - 数据目录默认在用户缓存目录的 `megaguo-moduletool/<模块标识>`，跨次保留状态和缓存，避免每次重新注册设备；`-fresh` 清空后再跑，`-data <目录>` 指定位置。
   - `-trace <目录>` 把模块的每个请求和响应（含请求头、请求体，嵌套 JSON 字符串会展开）各写成一个文件，`-raw` 输出完整 JSON，`-page` 指定页码。运行后会打印本次新增的诊断日志，失败时退出码为 1。
 - 运行环境不是浏览器也不是 Node：没有 `fetch`、`URL`、`Buffer`、`atob`、`TextEncoder` 这些全局对象。
 - 剧和分集的 ID 会写进用户的追剧、记录和下载，发布后不能改格式。
+
+### BT 与磁力链接
+
+站源模块声明 `api: 3` 与 `capabilities: ["torrent"]` 后可在 `resolveMedia` 返回 `magnet` / `infoHash` 与 `fileIndex`，传输与播放由宿主接管，站源体系与播放器均不改动。
+
+- Android、Windows、macOS、Linux：`native/core/app_bt_go.go` 用 `github.com/anacrolix/torrent`（MPL 2.0）做 BT 传输，`native/core/app_stream_bt.go` 把种子文件映射为本机 HTTP Range 流地址，复用现有 `nativeStreamServer` 会话与投屏 LAN 地址；FFI 新增 `btResolve`、`btStatus`、`btCancel`。
+- iOS：`native/core/app_bt_ios.go` 不链接 Go BT 引擎，改由 `ios/Runner/BtTorrentBridge.swift` 通过 `megaguo/bt` 通道调用 libtorrent 桥接；执行 `python3 scripts/setup_ios_libtorrent.py --itorent <XITRIX/iTorrent 检出目录>` 导入 `LibTorrent-Swift` 与 `GCDWebServer` 并生成 `ios/Runner/BtTorrentSession.swift` 模板，在 macOS + Xcode 环境接入 libtorrent 2.0.11 XCFramework、Boost、OpenSSL 与后台保活后校对模板并实机验证。
+- BT 暂存数据放在 `cacheDir/bt`，不进备份与 WebDAV 同步。libtorrent 为 BSD-3-Clause、GCDWebServer 为 MIT；`anacrolix/torrent` 为 MPL 2.0，发行包需保留其许可声明与源码获取方式。
 
 ## 发布
 
@@ -166,7 +176,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 
 Android 签名只用仓库 Secrets：`SIGNING_KEYSTORE_BASE64`、`SIGNING_KEYSTORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`，另需仓库变量 `SIGNING_CERT_SHA256`（证书 SHA-256，冒号和大小写不限），缺任意一项都会失败。CI 通过环境变量把签名传给 Gradle；本机读 `android/key.properties`（不入库）。
 
-包名取环境变量 `PACKAGE_NAME`（CI 取同名仓库变量），没设或为空时用 `com.guoapp.app`，由 Android `build.gradle.kts`、Windows `app_branding.cmake`、iOS / macOS `scripts/app_build.py` 读取。应用名固定为「小果影视」，英文名 `GuoApp`；安装包前缀、Windows 可执行文件和使用统计的构建标识为 `guoapp`。
+包名取环境变量 `PACKAGE_NAME`（CI 取同名仓库变量），没设或为空时用 `com.megaguo.app`，由 Android `build.gradle.kts`、Windows `app_branding.cmake`、iOS / macOS `scripts/app_build.py` 读取。应用名固定为「魅果」，英文名 `MegaGuo`；安装包前缀、Windows 可执行文件和使用统计的构建标识为 `megaguo`。
 
 Windows 数据目录为 `%APPDATA%\<包名>`：`Runner.rc` 不设 CompanyName，ProductName 为包名，`path_provider` 据此拼出应用支持目录。删除不影响使用的缓存（`covers-v1/`、`catalogs.json`、`rankings.json`）放在 `getApplicationCacheDirectory()` 给出的目录，Windows 为 `%LOCALAPPDATA%\<包名>`，便携版为 `userdata\cache`；初始化时由 `moveLegacyNativeCache` 把数据目录里的旧缓存搬过去，新增缓存文件要写进 `cacheDirectory` 并加到这份清单。站源的 `CatalogState`（红果设备、辅助设备和列表游标）不算缓存，存在数据目录的 `provider-states.json`，旧版写在 `catalogs.json` 里的会在首次启动时迁出。旧版数据在 `%APPDATA%\真果鉴\真果鉴`，`lib/windows_data_migration.dart` 在启动最早阶段检查：新目录为空且旧目录存在时整个改名移入；新目录已有内容或移动失败都不处理，失败写入日志。Android TV 横幅 `tv_banner.png` 只有图标不带文字，改名不用重新生成。
 
@@ -174,15 +184,15 @@ Windows 数据目录为 `%APPDATA%\<包名>`：`Runner.rc` 不设 CompanyName，
 
 ## 检查更新与使用统计
 
-接收端是 Cloudflare Worker `guoapp-update`（`worker/`，D1 数据库 `guoapp-stats`），地址在编译期由环境变量 `UPDATE_SERVER_URL` 经 `scripts/app_build.py` 注入 Go（CI 取仓库变量 `UPDATE_SERVER_URL`），没设时检查更新和使用统计都不发请求，fork 和本地构建默认不会连到这里。变量可填逗号分隔的多个地址，Go 按顺序尝试，前一个连不上或返回错误时换下一个；CI 里先填国内可直连的中转服务器，再填 Worker。Go 核心（`native/core/app_update.go`）的 `checkUpdate` 请求 `GET /v1/latest`，只读不写；`reportUsage` 请求 `POST /v1/ping`，按北京时间日期和随机编号在 `pings` 表里每天记一行。两者分别由设置里的「启动时检查更新」和「匿名使用统计」控制。各平台点「更新」都只打开发布页，应用内不下载安装包。Worker 每小时从 GitHub 读取最新 Release 写入 `meta` 表。改 Worker 后在 `worker/` 下运行 `npx wrangler deploy`。
+接收端是 Cloudflare Worker `megaguo-update`（`worker/`，D1 数据库 `megaguo-stats`），地址在编译期由环境变量 `UPDATE_SERVER_URL` 经 `scripts/app_build.py` 注入 Go（CI 取仓库变量 `UPDATE_SERVER_URL`），没设时检查更新和使用统计都不发请求，fork 和本地构建默认不会连到这里。变量可填逗号分隔的多个地址，Go 按顺序尝试，前一个连不上或返回错误时换下一个；CI 里先填国内可直连的中转服务器，再填 Worker。Go 核心（`native/core/app_update.go`）的 `checkUpdate` 请求 `GET /v1/latest`，只读不写；`reportUsage` 请求 `POST /v1/ping`，按北京时间日期和随机编号在 `pings` 表里每天记一行。两者分别由设置里的「启动时检查更新」和「匿名使用统计」控制。各平台点「更新」都只打开发布页，应用内不下载安装包。Worker 每小时从 GitHub 读取最新 Release 写入 `meta` 表。改 Worker 后在 `worker/` 下运行 `npx wrangler deploy`。
 
 在 `worker/` 下查询（`--remote` 查线上库）：
 
 ~~~sh
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT day, COUNT(*) AS users FROM pings GROUP BY day ORDER BY day DESC LIMIT 30"   # 日活
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT COUNT(DISTINCT id) FROM pings WHERE day >= date('now', '-30 days')"          # 近 30 天活跃
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT COUNT(DISTINCT id) FROM pings"                                               # 累计装机
-npx wrangler d1 execute guoapp-stats --remote --command "SELECT platform, build, version, COUNT(*) FROM pings WHERE day = date('now', '+8 hours') GROUP BY 1, 2, 3 ORDER BY 4 DESC"  # 今日分布
+npx wrangler d1 execute megaguo-stats --remote --command "SELECT day, COUNT(*) AS users FROM pings GROUP BY day ORDER BY day DESC LIMIT 30"   # 日活
+npx wrangler d1 execute megaguo-stats --remote --command "SELECT COUNT(DISTINCT id) FROM pings WHERE day >= date('now', '-30 days')"          # 近 30 天活跃
+npx wrangler d1 execute megaguo-stats --remote --command "SELECT COUNT(DISTINCT id) FROM pings"                                               # 累计装机
+npx wrangler d1 execute megaguo-stats --remote --command "SELECT platform, build, version, COUNT(*) FROM pings WHERE day = date('now', '+8 hours') GROUP BY 1, 2, 3 ORDER BY 4 DESC"  # 今日分布
 ~~~
 
-应用显示名：Android 在 `android/app/build.gradle.kts`，Windows 在 `windows/runner/app_branding.cmake`，iOS 由 Xcode「Thin Binary」构建阶段写入，macOS 由 `scripts/package_release.py` 打包时改 `CFBundleDisplayName` / `CFBundleName` / `CFBundleIdentifier` 后重新签名。iOS 的 `CFBundleDisplayName` 用英文名 `GuoApp` 以通过侧载工具的名称校验，中文名写在 `zh-Hans.lproj/InfoPlist.strings`。macOS 关闭了 App Sandbox，以便本地播放代理和自选下载目录正常工作；系统代理由 `MainFlutterWindow.swift` 的 `duanju/device` 通道读取。
+应用显示名：Android 在 `android/app/build.gradle.kts`，Windows 在 `windows/runner/app_branding.cmake`，iOS 由 Xcode「Thin Binary」构建阶段写入，macOS 由 `scripts/package_release.py` 打包时改 `CFBundleDisplayName` / `CFBundleName` / `CFBundleIdentifier` 后重新签名。iOS 的 `CFBundleDisplayName` 用英文名 `MegaGuo` 以通过侧载工具的名称校验，中文名写在 `zh-Hans.lproj/InfoPlist.strings`。macOS 关闭了 App Sandbox，以便本地播放代理和自选下载目录正常工作；系统代理由 `MainFlutterWindow.swift` 的 `duanju/device` 通道读取。

@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 import android.content.Context
 import android.view.Surface

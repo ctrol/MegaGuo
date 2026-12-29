@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "modules": [
+    {
+      "id": "jsexample",
+      "name": "JS 示例",
+      "version": "1.0.0",
+      "description": "假数据示例模块，不访问网络",
+      "api": 1,
+      "adult": false,
+      "repo": "ctrol/MegaGuo",
+      "tag": "main",
+      "path": "modules/source/jsexample",
+      "sha256": {
+        "manifest.json": "b47351279d200502f2a4234de180b5d1084ce48dfcb8452a9211124b56808583",
+        "main.js": "44fd59a3286f618ef5292c87258a4f9f57d959889515098ea49dac8832ae4324"
+      }
+    }
+  ]
+}

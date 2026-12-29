@@ -6,14 +6,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$package = 'com.guoapp.bench'
+$package = 'com.megaguo.bench'
 $remote = "/sdcard/Android/data/$package/files/video-fixture/last.log"
 $route = "/$($Variant.ToLowerInvariant())drag"
 $base = Join-Path $OutputDirectory "drag-$Variant-$Round"
 $metrics = Join-Path $PSScriptRoot 'metrics.py'
 
 function Get-PlaybackSurface {
-    $pattern = '(?:^|\{)((?:[a-fA-F0-9]+ )?SurfaceView\[com\.guoapp\.bench/com\.guoapp\.MainActivity\]\(BLAST\)#\d+)(?:\s|$)'
+    $pattern = '(?:^|\{)((?:[a-fA-F0-9]+ )?SurfaceView\[com\.megaguo\.bench/com\.megaguo\.MainActivity\]\(BLAST\)#\d+)(?:\s|$)'
     $layers = adb -s $Device shell dumpsys SurfaceFlinger --list | Select-String -Pattern $pattern
     if ($layers) { return $layers[-1].Matches[0].Groups[1].Value }
 }
@@ -29,7 +29,7 @@ if ($temperature -and [int](($temperature.Line -split ':')[-1].Trim()) -ge 420) 
 $screen = [System.Collections.Generic.HashSet[string]]::new()
 $periods = [System.Collections.Generic.List[int]]::new()
 adb -s $Device shell am force-stop $package
-$launch = adb -s $Device shell am start -W -n "$package/com.guoapp.MainActivity" --es route $route
+$launch = adb -s $Device shell am start -W -n "$package/com.megaguo.MainActivity" --es route $route
 if (!($launch -match 'Status: ok')) { throw '启动失败' }
 
 try {

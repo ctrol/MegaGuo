@@ -21,7 +21,7 @@ const (
 	managedModuleFormat    = 1
 	managedModuleMetaBytes = 64 << 10
 	managedModuleTimeout   = 15 * time.Second
-	managedModuleClient    = "guoapp"
+	managedModuleClient    = "megaguo"
 )
 
 var (

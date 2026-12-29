@@ -15,12 +15,12 @@ ENVIRONMENT_DEFINES = [
 
 
 class AppBuild:
-    slug = 'guoapp'
-    display_name = '镁果'
+    slug = 'megaguo'
+    display_name = '魅果'
 
     @property
     def bundle_identifier(self):
-        return os.environ.get('PACKAGE_NAME', '').strip() or 'com.guoapp.app'
+        return os.environ.get('PACKAGE_NAME', '').strip() or 'com.megaguo.app'
 
     @property
     def package_version_suffix(self):
@@ -68,10 +68,13 @@ def prepare_bundled_modules(extra=()):
                 shutil.rmtree(child)
             else:
                 child.unlink()
-    for item in [*os.environ.get('BUNDLED_MODULES', '').split(','), *extra]:
-        if not item.strip():
-            continue
-        source = Path(item.strip())
+    items = [item.strip() for item in [*os.environ.get('BUNDLED_MODULES', '').split(','), *extra] if item.strip()]
+    if not items:
+        source_root = ROOT / 'modules' / 'source'
+        if source_root.is_dir():
+            items = [str(child) for child in sorted(source_root.iterdir()) if child.is_dir()]
+    for item in items:
+        source = Path(item)
         if not source.is_absolute():
             source = ROOT / source
         missing = [name for name in MODULE_FILES if not (source / name).is_file()]

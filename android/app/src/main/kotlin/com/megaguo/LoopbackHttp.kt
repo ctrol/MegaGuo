@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C

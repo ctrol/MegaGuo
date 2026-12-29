@@ -200,7 +200,7 @@ class WebDavClient {
         final pending =
             preferences?.getStringList(_pendingKey) ?? const <String>[];
         for (final name in pending.take(4)) {
-          if (RegExp(r'^guoapp-[0-9a-f]{32}\.tmp$').hasMatch(name)) {
+          if (RegExp(r'^megaguo-[0-9a-f]{32}\.tmp$').hasMatch(name)) {
             await _removeTemp(client, name);
           }
         }
@@ -286,7 +286,7 @@ class WebDavClient {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    return 'guoapp-$id.tmp';
+    return 'megaguo-$id.tmp';
   }
 
   Future<void> _trackTemp(String name, bool add) async {

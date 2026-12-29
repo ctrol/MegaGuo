@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 internal data class ProcessExit(
     val uid: Int,

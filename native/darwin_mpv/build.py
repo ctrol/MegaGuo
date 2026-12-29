@@ -30,7 +30,7 @@ SOURCES = {
     'libplacebo': ('https://codeload.github.com/haasn/libplacebo/tar.gz/refs/tags/v7.387.0',
                    'f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5'),
 }
-PREBUILT_BASE = 'https://github.com/Xanerix/guoapp/releases/download/ios-native-deps'
+PREBUILT_BASE = 'https://github.com/ctrol/megaguo/releases/download/ios-native-deps'
 PREBUILT_ASSETS = {
     ('ios', 'arm64'): (
         'mpv-ios-arm64-0.42.0-20261206.tar.gz',
@@ -63,7 +63,7 @@ def unpack(name, target):
     archive = downloads / f'{name}-{VERSIONS[name]}.tar'
     if not archive.exists() or sha256_file(archive) != digest:
         download_verified([(url, digest, archive)])
-    marker = target / '.guoapp-source-sha256'
+    marker = target / '.megaguo-source-sha256'
     if marker.exists() and marker.read_text() == digest:
         return
     if target.exists():
@@ -145,7 +145,7 @@ def _build_slice(platform, arch):
     env = os.environ.copy()
     env['PKG_CONFIG_LIBDIR'] = str(directory / 'empty-pkgconfig')
     env['PKG_CONFIG_PATH'] = ':'.join(str(p / 'lib/pkgconfig') for p in [prefix, *dep_dirs])
-    env['PKG_CONFIG_PATH'] += ':' + str(legacy / 'guoapp-pkgconfig/lib/pkgconfig')
+    env['PKG_CONFIG_PATH'] += ':' + str(legacy / 'megaguo-pkgconfig/lib/pkgconfig')
     env['CC'] = f'clang {flags}'
     env['CXX'] = f'clang++ {flags}'
     env['OBJC'] = f'clang {flags}'
@@ -241,7 +241,7 @@ def _build_slice(platform, arch):
             queue.append(linked)
             args += ['-change', dep, f'@rpath/{linked_name}.framework/{linked_name}']
         run(*args, executable)
-        info = {'CFBundleExecutable': name, 'CFBundleIdentifier': f'com.guoapp.mpv.{name.lower()}',
+        info = {'CFBundleExecutable': name, 'CFBundleIdentifier': f'com.megaguo.mpv.{name.lower()}',
                 'CFBundleName': name, 'CFBundlePackageType': 'FMWK',
                 'CFBundleShortVersionString': VERSIONS['mpv'], 'CFBundleVersion': '1',
                 'MinimumOSVersion': '12.0' if platform == 'macos' else '15.5',
@@ -296,7 +296,7 @@ def _fetch_prebuilt(platform, arch):
         mpv = extracted / 'Mpv.framework/Mpv'
         if not mpv.is_file():
             raise RuntimeError(f'Missing Frameworks/Mpv.framework/Mpv in {asset}')
-        if platform != 'macos' and b'guoapp-ios-pixelbuffer' not in mpv.read_bytes():
+        if platform != 'macos' and b'megaguo-ios-pixelbuffer' not in mpv.read_bytes():
             raise RuntimeError(f'Prebuilt Mpv in {asset} lacks the pixel-buffer backend')
         from verify import verify
         verify(extracted)

@@ -1,4 +1,4 @@
-"""Prepare a separate signed GuoApp bundle with an experimental iOS libmpv."""
+"""Prepare a separate signed MegaGuo bundle with an experimental iOS libmpv."""
 
 import argparse
 from pathlib import Path
@@ -11,7 +11,7 @@ def run(*args):
 
 
 def prepare_framework_binary(original: Path, library: Path, output: Path) -> None:
-    if b'guoapp-ios-pixelbuffer' not in library.read_bytes():
+    if b'megaguo-ios-pixelbuffer' not in library.read_bytes():
         raise SystemExit('The replacement libmpv lacks the pixel-buffer backend')
     run('xcrun', 'lipo', str(library), '-verify_arch', 'arm64')
     original_dependencies = run('otool', '-L', str(original)).decode()

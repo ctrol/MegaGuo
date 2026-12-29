@@ -66,7 +66,7 @@ type jsHTMLNode struct {
 func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 	vm := instance.vm
 	bytesOf, bytesValue := instance.bytesOf, instance.bytesValue
-	return map[string]any{
+	utilities := map[string]any{
 		"retries":  func() int { return p.host.Retries() },
 		"maxPages": func() int { return p.host.MaxPages() },
 		"reserve": func(request jsReserveRequest) uint64 {
@@ -297,6 +297,15 @@ func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 			return bytesValue(key), nil
 		},
 	}
+	if provider, ok := p.host.(interface {
+		BTStatus(string) (map[string]any, bool)
+	}); ok {
+		utilities["torrentStatus"] = func(hash string) map[string]any {
+			status, _ := provider.BTStatus(hash)
+			return status
+		}
+	}
+	return utilities
 }
 
 func moduleCBC(key, iv, data []byte) (cipher.Block, []byte, []byte, error) {

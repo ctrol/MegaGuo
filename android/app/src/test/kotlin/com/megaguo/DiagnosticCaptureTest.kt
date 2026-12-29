@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 import java.io.File
 import java.nio.file.Files

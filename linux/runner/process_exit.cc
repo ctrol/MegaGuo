@@ -23,7 +23,7 @@ std::string executable_path() {
 }
 
 std::string executable_identity(std::string path) {
-  const std::string suffix = "/usr/bin/guoapp";
+  const std::string suffix = "/usr/bin/megaguo";
   const size_t mount = path.rfind("/.mount_");
   if (mount != std::string::npos &&
       path.size() > mount + 8 + 6 + suffix.size()) {

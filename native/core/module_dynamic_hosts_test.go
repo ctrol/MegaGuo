@@ -51,9 +51,9 @@ func TestDynamicHostsManifestValidationAndAPIGating(t *testing.T) {
 			want:     "接口版本 2",
 		},
 		{
-			name:     "api3_rejected",
-			manifest: `{"id":"dyn3","name":"测试","runtime":"js","api":3,"adult":false}`,
-			want:     "1~2",
+			name:     "api4_rejected",
+			manifest: `{"id":"dyn4","name":"测试","runtime":"js","api":4,"adult":false}`,
+			want:     "1~3",
 		},
 		{
 			name:     "unknown_mode",
@@ -632,10 +632,10 @@ func TestModuleIndexPrefersHigherAPIAndSupportsV1V2(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{
 		"format": moduleIndexFormat,
 		"modules": []moduleIndexEntry{
-			{ID: "alpha", Name: "Alpha v1", Version: "1.9.0", API: 1, Repo: "guoapp-modules/alpha", Tag: "v1.9.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
-			{ID: "alpha", Name: "Alpha v2", Version: "2.0.0", API: 2, Repo: "guoapp-modules/alpha", Tag: "v2.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
-			{ID: "legacy", Name: "Legacy", Version: "1.0.0", API: 1, Repo: "guoapp-modules/legacy", Tag: "v1.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
-			{ID: "future", Name: "Future", Version: "3.0.0", API: moduleAPIVersion + 1, Repo: "guoapp-modules/future", Tag: "v3.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
+			{ID: "alpha", Name: "Alpha v1", Version: "1.9.0", API: 1, Repo: "megaguo-modules/alpha", Tag: "v1.9.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
+			{ID: "alpha", Name: "Alpha v2", Version: "2.0.0", API: 2, Repo: "megaguo-modules/alpha", Tag: "v2.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
+			{ID: "legacy", Name: "Legacy", Version: "1.0.0", API: 1, Repo: "megaguo-modules/legacy", Tag: "v1.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
+			{ID: "future", Name: "Future", Version: "3.0.0", API: moduleAPIVersion + 1, Repo: "megaguo-modules/future", Tag: "v3.0.0", SHA256: map[string]string{moduleManifest: hash, moduleEntry: hash}},
 		},
 	})
 	if err != nil {
@@ -684,7 +684,7 @@ func TestCloudUpdateSelectsHighestSupportedAPISlotAndChecksMismatch(t *testing.T
 	rawFutureOnly, err := json.Marshal(managedModuleManifest{
 		Format: managedModuleFormat,
 		APIs: map[string]managedModuleRelease{
-			"3": {Version: "3.0.0", SHA256: hash, Sig: "c2ln", Path: "m-3.0.0.zip"},
+			"4": {Version: "4.0.0", SHA256: hash, Sig: "c2ln", Path: "m-4.0.0.zip"},
 		},
 	})
 	if err != nil {

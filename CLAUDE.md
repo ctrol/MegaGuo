@@ -15,4 +15,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 站源
 
-本体仅内置 `红果` 站源，站源是运行时加载的 JS 模块，由 GitHub 组织 `guoapp-modules` 统一管理。
+站源是运行时加载的 JS 模块，统一放在本项目 `modules/source/<id>/`，索引为 `modules/index.json`；用 `python3 modules/build_index.py` 重新生成索引与 zip，`--publish` 发布到本项目模块更新服务。

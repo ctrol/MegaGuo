@@ -42,6 +42,7 @@ type Downloader struct {
 	diagnostics        *diagnosticLog
 	disableHLSAdFilter atomic.Bool
 	incognito          atomic.Value
+	bt                 btEngine
 }
 
 func (d *Downloader) filterHLSAdsEnabled() bool {
@@ -98,6 +99,7 @@ type nativeInput struct {
 	Drama           LibraryDrama            `json:"drama"`
 	Chapter         Chapter                 `json:"chapter"`
 	Index           int                     `json:"index"`
+	FileIndex       int                     `json:"fileIndex"`
 	Quality         int                     `json:"quality"`
 	QueueManaged    bool                    `json:"queueManaged,omitempty"`
 	Session         string                  `json:"session"`
@@ -302,6 +304,9 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	router := &proxyRouter{}
 	d := &Downloader{cfg: cfg, providerHosts: map[string]string{}, proxyRouter: router,
 		limiter: newRequestLimiter(3, 0), diagnostics: newDiagnosticLog(directory)}
+	if bt, btErr := newNativeBTEngine(cache); btErr == nil {
+		d.bt = bt
+	}
 	router.record = d.recordDiagnostic
 	transport := newCoreTransport(router.proxy, cfg.InsecureTLS)
 	cdn := newCDNTransport(transport, newDNSResolver(transport))
@@ -590,6 +595,26 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	case "cast":
 		return engine.nativeCast(ctx, input)
+	case "btResolve":
+		fileIndex := input.FileIndex
+		if input.Command == "files" {
+			fileIndex = -1
+		}
+		return engine.resolveBT(ctx, input.URL, fileIndex)
+	case "btStatus":
+		if engine.downloader.bt == nil {
+			return nil, errBTUnsupported
+		}
+		status, ok := engine.downloader.bt.Status(input.Token)
+		if !ok {
+			return nil, errors.New("BT 任务不存在")
+		}
+		return status, nil
+	case "btCancel":
+		if engine.downloader.bt == nil {
+			return nil, errBTUnsupported
+		}
+		return map[string]any{"ok": engine.downloader.bt.Cancel(input.Token)}, nil
 	case "checkUpdate":
 		return engine.checkUpdate(ctx, input.Version)
 	case "resolveUpdateDownload":

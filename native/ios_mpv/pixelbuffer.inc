@@ -1,4 +1,4 @@
-// Included by vo_libmpv.c in the GuoApp iOS libmpv build.
+// Included by vo_libmpv.c in the MegaGuo iOS libmpv build.
 #include <CoreVideo/CoreVideo.h>
 #include <libavutil/hwcontext.h>
 
@@ -6,12 +6,12 @@
 #include "video/mp_image_pool.h"
 #include "video/sws_utils.h"
 
-struct guoapp_pixelbuffer_frame {
+struct megaguo_pixelbuffer_frame {
     CVPixelBufferRef buffer;
     double pts;
 };
 
-struct guoapp_pixelbuffer_output {
+struct megaguo_pixelbuffer_output {
     struct mp_hwdec_ctx device;
     struct mp_sws_context *scaler;
     struct mp_image_pool *download_pool;
@@ -20,15 +20,15 @@ struct guoapp_pixelbuffer_output {
     int frame_path;
 };
 
-static int guoapp_pixelbuffer_init(struct render_backend *ctx,
+static int megaguo_pixelbuffer_init(struct render_backend *ctx,
                                    mpv_render_param *params)
 {
     const char *api = get_mpv_render_param(params, MPV_RENDER_PARAM_API_TYPE, "");
-    if (strcmp(api, "guoapp-ios-pixelbuffer") != 0)
+    if (strcmp(api, "megaguo-ios-pixelbuffer") != 0)
         return MPV_ERROR_NOT_IMPLEMENTED;
 
-    struct guoapp_pixelbuffer_output *output =
-        talloc_zero(ctx, struct guoapp_pixelbuffer_output);
+    struct megaguo_pixelbuffer_output *output =
+        talloc_zero(ctx, struct megaguo_pixelbuffer_output);
     ctx->priv = output;
     output->scaler = mp_sws_alloc(output);
     output->download_pool = mp_image_pool_new(output);
@@ -43,22 +43,22 @@ static int guoapp_pixelbuffer_init(struct render_backend *ctx,
     return 0;
 }
 
-static bool guoapp_pixelbuffer_check_format(struct render_backend *ctx, int imgfmt)
+static bool megaguo_pixelbuffer_check_format(struct render_backend *ctx, int imgfmt)
 {
-    struct guoapp_pixelbuffer_output *output = ctx->priv;
+    struct megaguo_pixelbuffer_output *output = ctx->priv;
     return imgfmt == IMGFMT_VIDEOTOOLBOX ||
            mp_sws_supports_formats(output->scaler, IMGFMT_BGRA, imgfmt);
 }
 
-static int guoapp_pixelbuffer_target_size(struct render_backend *ctx,
+static int megaguo_pixelbuffer_target_size(struct render_backend *ctx,
                                          mpv_render_param *params, int *w, int *h)
 {
     *w = *h = 1;
     return 0;
 }
 
-static CVPixelBufferRef guoapp_compatible_buffer(
-    struct guoapp_pixelbuffer_output *output, struct mp_image *image)
+static CVPixelBufferRef megaguo_compatible_buffer(
+    struct megaguo_pixelbuffer_output *output, struct mp_image *image)
 {
     if (output->width != image->w || output->height != image->h) {
         if (output->buffer_pool)
@@ -129,19 +129,19 @@ static CVPixelBufferRef guoapp_compatible_buffer(
     return NULL;
 }
 
-static int guoapp_pixelbuffer_render(struct render_backend *ctx,
+static int megaguo_pixelbuffer_render(struct render_backend *ctx,
                                      mpv_render_param *params, struct vo_frame *frame)
 {
     // Private parameter. A successful call transfers one retain to the caller.
-    struct guoapp_pixelbuffer_frame *result = get_mpv_render_param(params, 1000, NULL);
+    struct megaguo_pixelbuffer_frame *result = get_mpv_render_param(params, 1000, NULL);
     if (!result)
         return MPV_ERROR_INVALID_PARAMETER;
 
-    *result = (struct guoapp_pixelbuffer_frame){0};
+    *result = (struct megaguo_pixelbuffer_frame){0};
     struct mp_image *image = frame->current;
     if (!image)
         return 0;
-    struct guoapp_pixelbuffer_output *output = ctx->priv;
+    struct megaguo_pixelbuffer_output *output = ctx->priv;
     CVPixelBufferRef native = image->imgfmt == IMGFMT_VIDEOTOOLBOX ?
         (CVPixelBufferRef)image->planes[3] : NULL;
     OSType format = native ? CVPixelBufferGetPixelFormatType(native) : 0;
@@ -149,7 +149,7 @@ static int guoapp_pixelbuffer_render(struct render_backend *ctx,
                   format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
                   format == kCVPixelFormatType_32BGRA;
     result->buffer = direct ? CVPixelBufferRetain(native) :
-        guoapp_compatible_buffer(output, image);
+        megaguo_compatible_buffer(output, image);
     result->pts = image->pts;
     int path = direct ? 1 : 2;
     if (result->buffer && output->frame_path != path) {
@@ -160,9 +160,9 @@ static int guoapp_pixelbuffer_render(struct render_backend *ctx,
     return 0;
 }
 
-static void guoapp_pixelbuffer_destroy(struct render_backend *ctx)
+static void megaguo_pixelbuffer_destroy(struct render_backend *ctx)
 {
-    struct guoapp_pixelbuffer_output *output = ctx->priv;
+    struct megaguo_pixelbuffer_output *output = ctx->priv;
     if (!output)
         return;
     if (ctx->hwdec_devs) {
@@ -174,21 +174,21 @@ static void guoapp_pixelbuffer_destroy(struct render_backend *ctx)
         CVPixelBufferPoolRelease(output->buffer_pool);
 }
 
-static void guoapp_pixelbuffer_reconfig(struct render_backend *ctx,
+static void megaguo_pixelbuffer_reconfig(struct render_backend *ctx,
                                        struct mp_image_params *params) {}
-static void guoapp_pixelbuffer_reset(struct render_backend *ctx) {}
-static void guoapp_pixelbuffer_external(struct render_backend *ctx, struct vo *vo) {}
-static void guoapp_pixelbuffer_resize(struct render_backend *ctx, struct mp_rect *src,
+static void megaguo_pixelbuffer_reset(struct render_backend *ctx) {}
+static void megaguo_pixelbuffer_external(struct render_backend *ctx, struct vo *vo) {}
+static void megaguo_pixelbuffer_resize(struct render_backend *ctx, struct mp_rect *src,
                                       struct mp_rect *dst, struct mp_osd_res *osd) {}
 
-static const struct render_backend_fns guoapp_pixelbuffer_backend = {
-    .init = guoapp_pixelbuffer_init,
-    .check_format = guoapp_pixelbuffer_check_format,
-    .reconfig = guoapp_pixelbuffer_reconfig,
-    .reset = guoapp_pixelbuffer_reset,
-    .update_external = guoapp_pixelbuffer_external,
-    .resize = guoapp_pixelbuffer_resize,
-    .get_target_size = guoapp_pixelbuffer_target_size,
-    .render = guoapp_pixelbuffer_render,
-    .destroy = guoapp_pixelbuffer_destroy,
+static const struct render_backend_fns megaguo_pixelbuffer_backend = {
+    .init = megaguo_pixelbuffer_init,
+    .check_format = megaguo_pixelbuffer_check_format,
+    .reconfig = megaguo_pixelbuffer_reconfig,
+    .reset = megaguo_pixelbuffer_reset,
+    .update_external = megaguo_pixelbuffer_external,
+    .resize = megaguo_pixelbuffer_resize,
+    .get_target_size = megaguo_pixelbuffer_target_size,
+    .render = megaguo_pixelbuffer_render,
+    .destroy = megaguo_pixelbuffer_destroy,
 };

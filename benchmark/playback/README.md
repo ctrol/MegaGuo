@@ -4,15 +4,15 @@
 
 ## 准备
 
-在独立测试副本中操作。需要 PowerShell、FFmpeg、Python 3.10 以上、Flutter、ADB 和项目已有的 Android 依赖。手机须已授权调试。测试用的包名固定为 `com.guoapp.bench`，请先确认没有同名应用。所有 Android 测速代码仅用于测试副本。
+在独立测试副本中操作。需要 PowerShell、FFmpeg、Python 3.10 以上、Flutter、ADB 和项目已有的 Android 依赖。手机须已授权调试。测试用的包名固定为 `com.megaguo.bench`，请先确认没有同名应用。所有 Android 测速代码仅用于测试副本。
 
 1. 从项目根目录执行 `./benchmark/playback/make_fixture.ps1`。生成一段 24 秒、1080 × 1920、30 帧/秒的 H.264 画面和静音音轨，再切出短集和分段文件。只生成一次，多线程编码会使每次生成的字节略有差异。保持两版使用完全相同的 17 个文件。
-2. 把 `benchmark/playback/VideoTimingProbe.kt` 复制到 Android 的 `com/guoapp` 源码目录。在 `ExoPlayerInstance` 初始化里的 `player.addListener(this)` 后面加 `VideoTimingProbe(id, player)`。在 `MainActivity.configureFlutterEngine` 创建 `ExoPlayerBridge` 前调用 `VideoTimingProbe.attach(flutterEngine.dartExecutor.binaryMessenger, "after")`。测试基线时将这里的标记改成 `"before"`。
+2. 把 `benchmark/playback/VideoTimingProbe.kt` 复制到 Android 的 `com/megaguo` 源码目录。在 `ExoPlayerInstance` 初始化里的 `player.addListener(this)` 后面加 `VideoTimingProbe(id, player)`。在 `MainActivity.configureFlutterEngine` 创建 `ExoPlayerBridge` 前调用 `VideoTimingProbe.attach(flutterEngine.dartExecutor.binaryMessenger, "after")`。测试基线时将这里的标记改成 `"before"`。
 3. 若要核对实际使用的网络栈，在两版 `transferListener.onTransferStart` 中加入 `if (isNetwork) VideoTimingProbe.mark(id, "transport ${source.javaClass.simpleName} ${dataSpec.position}")`。逐次检查 `transport` 日志，区分 OkHttp、默认数据源和历史版本的 HttpEngine；冷启动可能在预热完成前使用默认数据源。要运行代理组，先按下文构建临时测试库。
 4. 用 `adb devices` 找到目标设备，设置本地变量 `$device`。以下示例适用于分别运行两份源码。视频目录准备好前会显示等待画面。
 
 ```powershell
-$probe = 'com.guoapp.bench'
+$probe = 'com.megaguo.bench'
 if (adb -s $device shell pm path $probe) { throw '测试包名已被占用' }
 $original = $env:PACKAGE_NAME
 try {
@@ -29,7 +29,7 @@ adb -s $device push build/video-lab/media/. "$dir/"
 
 ## 交替测试
 
-本次实测将新旧两份代码放进同一个独立测试进程入口。基线的 Dart 测试入口用相对路径导入原版 `lib`，旧版 `ExoPlayerBridge` 置于 `com.guoapp.legacy` 包并导入相同的计时器。Dart 按 `PlatformDispatcher.instance.defaultRouteName`、Android 按 `intent.getStringExtra("route")` 判断是否以 `/before` 开头。每次进程只启用对应的一份播放器，计时器版本和路由由统计脚本交叉核对。
+本次实测将新旧两份代码放进同一个独立测试进程入口。基线的 Dart 测试入口用相对路径导入原版 `lib`，旧版 `ExoPlayerBridge` 置于 `com.megaguo.legacy` 包并导入相同的计时器。Dart 按 `PlatformDispatcher.instance.defaultRouteName`、Android 按 `intent.getStringExtra("route")` 判断是否以 `/before` 开头。每次进程只启用对应的一份播放器，计时器版本和路由由统计脚本交叉核对。
 
 每组分别用 `before` 和 `after`，奇数轮先旧后新，偶数轮先新后旧。每组每版重新启动进程。第四轮的完整场景按 `direct`、`detail`、`proxy`、空后缀、`stress`、`jitter`、`controls`、`starts`、`drag`、`coldproxy`、`coldmp4` 的顺序运行。每版每轮 35 项，含 2 项独立复测。切集排查可以单独运行 `switch`。输出文件先暂存再重命名，读取时应核对路由和版本。示例用第 1 轮新版弱网组。
 
@@ -38,7 +38,7 @@ $variant = 'after'
 $mode = 'stress'
 $route = "/$variant$mode"
 adb -s $device shell am force-stop $probe
-adb -s $device shell am start -W -n "$probe/com.guoapp.MainActivity" --es route $route
+adb -s $device shell am start -W -n "$probe/com.megaguo.MainActivity" --es route $route
 ```
 
 等界面显示「播放测试完成」后再读取记录，不要取上次进程残留的文件。出现异常时仅查看该测试进程的 `GUO_VIDEO` 日志。每组单独统计，可一次传入同组的多份文件。
@@ -51,7 +51,7 @@ python benchmark/playback/metrics.py "build/video-lab/$variant-$mode-1.log"
 完成所有测试后，只卸载此次创建的独立测试应用，移除测试副本中的临时探针。常规应用入口不包含播放器逐帧记录。
 
 ```powershell
-adb -s $device uninstall com.guoapp.bench
+adb -s $device uninstall com.megaguo.bench
 ```
 
 ## 场景和口径
@@ -102,7 +102,7 @@ java --class-path $classes benchmark/playback/PlaybackBufferPolicyCheck.java
 
 ## 拖动与显示帧率
 
-测试应用和视频安装完成后，可使用 PowerShell 7 执行一次拖动测试。示例会在 `build/video-lab/drag` 下写入本轮的应用日志、图层时间和报告周期。脚本只操作 `com.guoapp.bench`，每次使用未占用的轮次和版本组合。
+测试应用和视频安装完成后，可使用 PowerShell 7 执行一次拖动测试。示例会在 `build/video-lab/drag` 下写入本轮的应用日志、图层时间和报告周期。脚本只操作 `com.megaguo.bench`，每次使用未占用的轮次和版本组合。
 
 ```powershell
 ./benchmark/playback/capture_drag.ps1 -Device $device -Variant after -Round 1

@@ -37,7 +37,7 @@ def validate_package(package, prefix):
             if name not in archive.namelist() or archive.getinfo(name).file_size == 0:
                 raise SystemExit('iOS 压缩包缺少必要文件：' + name)
         mpv_path = prefix + '/Frameworks/Mpv.framework/Mpv'
-        if mpv_path not in archive.namelist() or b'guoapp-ios-pixelbuffer' not in archive.read(mpv_path):
+        if mpv_path not in archive.namelist() or b'megaguo-ios-pixelbuffer' not in archive.read(mpv_path):
             raise SystemExit('iOS 压缩包缺少 VideoToolbox 原始帧后端。')
         corrupt = archive.testzip()
         if corrupt:

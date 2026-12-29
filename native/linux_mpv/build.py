@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'native/build/linux-mpv'
-USER_AGENT = 'guoapp-linux-mpv-builder'
+USER_AGENT = 'megaguo-linux-mpv-builder'
 
 VERSIONS = {
     'mpv': '0.42.0',
@@ -77,7 +77,7 @@ SOURCES = {
     ),
 }
 
-PREBUILT_BASE = 'https://github.com/Xanerix/guoapp/releases/download/linux-native-deps'
+PREBUILT_BASE = 'https://github.com/ctrol/megaguo/releases/download/linux-native-deps'
 PREBUILT_ASSETS: dict[str, tuple[str, str]] = {
     'x86_64': (
         'mpv-linux-x86_64-0.42.0-20261206.tar.gz',
@@ -176,7 +176,7 @@ def unpack(name: str, target: Path) -> None:
     if archive is None:
         archive = download_verified(candidates)
         digest = sha256_file(archive)
-    marker = target / '.guoapp-source-sha256'
+    marker = target / '.megaguo-source-sha256'
     if marker.exists() and marker.read_text() == digest:
         return
     if target.exists():

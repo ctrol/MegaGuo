@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 import android.app.ActivityManager
 import android.content.Context

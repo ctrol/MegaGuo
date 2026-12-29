@@ -48,7 +48,8 @@ Thumbs.db
 desktop.ini
 .claude/settings.local.json
 
-/guoapp-sources/
+/megaguo-sources/
+/modules/packages/*.zip
 
 /native/core/bundled/*
 !/native/core/bundled/.gitkeep

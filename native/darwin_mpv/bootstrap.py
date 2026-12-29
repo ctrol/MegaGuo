@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'native/build/darwin-mpv'
 UPSTREAM = '4286f5557bdccc0747030e3c376ce5cd160a96a0'
-USER_AGENT = 'guoapp-darwin-mpv-builder'
+USER_AGENT = 'megaguo-darwin-mpv-builder'
 REQUIRED_DOWNLOADS = (
     'dav1d',
     'freetype',
@@ -180,13 +180,13 @@ def _prepare(platform, arch):
         sdk_path).replace(
         '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk',
         sdk_path))
-    cmake_cross = source / 'cross-files/guoapp-cmake.ini'
+    cmake_cross = source / 'cross-files/megaguo-cmake.ini'
     cmake_cross.write_text(f"[binaries]\ncmake = [{tools['cmake']!r}]\n")
     for script in ('scripts/mbedtls/build.sh', 'scripts/uchardet/build.sh'):
         edit(source, script,
              '--cross-file ${PROJECT_DIR}/cross-files/${OS}-${ARCH}.ini \\',
              '--cross-file ${PROJECT_DIR}/cross-files/${OS}-${ARCH}.ini \\\n'
-             '    --cross-file ${PROJECT_DIR}/cross-files/guoapp-cmake.ini \\')
+             '    --cross-file ${PROJECT_DIR}/cross-files/megaguo-cmake.ini \\')
     edit(source, 'scripts/libxml2/meson.build', 'configure_options : [',
          "configure_options : [\n        '--without-lzma',")
     edit(source, 'scripts/mbedtls/build.sh',
@@ -234,7 +234,7 @@ done
 
     prepare_downloads(source)
 
-    wrapper = source / 'guoapp-pkgconfig/bin/pkg-config'
+    wrapper = source / 'megaguo-pkgconfig/bin/pkg-config'
     wrapper.parent.mkdir(parents=True, exist_ok=True)
     sdk = Path(subprocess.check_output(
         ['xcrun', '--sdk', sdk_name, '--show-sdk-path'], text=True).strip())
@@ -261,10 +261,10 @@ done
     links = source / 'build/intermediate/links'
     if links.exists():
         shutil.rmtree(links)
-    run('make', f'PROJECT_DIR={source}', 'PKGCONFIG_DIR=guoapp-pkgconfig',
+    run('make', f'PROJECT_DIR={source}', 'PKGCONFIG_DIR=megaguo-pkgconfig',
         'build/intermediate/links', cwd=source)
     names = ('libass', 'uchardet', 'mbedtls', 'dav1d', 'libxml2')
-    run('make', f'PROJECT_DIR={source}', 'PKGCONFIG_DIR=guoapp-pkgconfig',
+    run('make', f'PROJECT_DIR={source}', 'PKGCONFIG_DIR=megaguo-pkgconfig',
         *(f'build/intermediate/{name}_{platform}-{arch}' for name in names), cwd=source)
     saved_cross = WORK / f'{platform}-{arch}/bootstrap-cross.ini'
     saved_cross.parent.mkdir(parents=True, exist_ok=True)

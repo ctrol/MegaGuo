@@ -11,7 +11,7 @@
 以下命令使用单独的临时包名。先在当前 PowerShell 会话中设置 `$device` 为 `adb devices` 显示的目标设备编号，并确认手机上没有同名应用。测试过程中保持亮屏，结束后只移除临时应用。
 
 ```powershell
-$probe = 'com.guoapp.bench'
+$probe = 'com.megaguo.bench'
 if (adb -s $device shell pm path $probe) { throw '测试包名已被占用' }
 $savedPackageName = $env:PACKAGE_NAME
 try {
@@ -36,7 +36,7 @@ adb -s $device logcat -d "--pid=$appPid" -s 'flutter:I' | Select-String 'GUO_PRO
 - 存储场景使用临时目录内的 2,000 条追剧和 300 条历史。分别读取缺少追剧状态的旧记录 7 次、保存单条进度 11 次、增删一部追剧 7 次、重读带完整状态的记录 7 次。每组另记录第一次操作，并在重读时验证条数、播放位置和追剧状态。每隔 1 毫秒采样主线程事件循环，记录操作中最长的采样间隔。这个间隔受系统调度影响。
 
 ```powershell
-adb -s $device uninstall com.guoapp.bench
+adb -s $device uninstall com.megaguo.bench
 ```
 
 ## Windows 追剧页
@@ -44,7 +44,7 @@ adb -s $device uninstall com.guoapp.bench
 ```powershell
 flutter build windows --release --no-pub --no-track-widget-creation --target benchmark/follow_frames.dart --dart-define=DISABLE_REMOTE_IMAGES=true
 $dir = Resolve-Path build/windows/x64/runner/Release
-Start-Process -FilePath (Join-Path $dir guoapp.exe) -WorkingDirectory $dir -WindowStyle Hidden -Wait
+Start-Process -FilePath (Join-Path $dir megaguo.exe) -WorkingDirectory $dir -WindowStyle Hidden -Wait
 Get-Content -Raw (Join-Path $dir follow-frames.json)
 ```
 

@@ -8,7 +8,7 @@ AVSampleBufferDisplayLayer。兼容模式继续使用软件纹理。设备缺少
 失败时，也会使用软件纹理。若解码器退回软件帧或像素格式不支持直接显示，自定义后端
 将帧转换为缓冲池管理的 BGRA。
 
-私有 API 名称为 `guoapp-ios-pixelbuffer`。渲染参数 1000 指向包含一个缓冲区指针
+私有 API 名称为 `megaguo-ios-pixelbuffer`。渲染参数 1000 指向包含一个缓冲区指针
 和 Double 时间戳的输出记录。mpv 交出一个 retain，Swift 接管并在下一帧释放上一帧
 引用。Flutter 和画中画层均可分别持有缓冲区。画中画接收端通过 AVFoundation 的
 背压控制提交频率。

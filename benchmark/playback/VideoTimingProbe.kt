@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -28,7 +28,7 @@ class VideoTimingProbe(private val id: Int, private val player: ExoPlayer) : Pla
                 samples.clear()
                 samples.add("I/GuoVideo: variant $version")
             }
-            MethodChannel(messenger, "guoapp/timing-probe").setMethodCallHandler { call, result ->
+            MethodChannel(messenger, "megaguo/timing-probe").setMethodCallHandler { call, result ->
                 if (call.method == "collect") {
                     result.success(synchronized(samples) { samples.toList() })
                 } else {

@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 fun main() {
     val startedAt = 1_800_000_000_000L

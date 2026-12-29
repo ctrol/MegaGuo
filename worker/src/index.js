@@ -1,7 +1,7 @@
-const repository = 'Xanerix/guoapp';
+const repository = 'ctrol/MegaGuo';
 const platforms = new Set(['android', 'ios', 'windows', 'darwin', 'linux']);
-const builds = new Set(['guoapp', 'hongguojian', 'zhenguojian']);
-const moduleClientHeader = 'guoapp';
+const builds = new Set(['megaguo']);
+const moduleClientHeader = 'megaguo';
 const moduleIdPattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const moduleFilePattern = /^[A-Za-z0-9._-]+\.zip$/;
 const moduleHashPattern = /^[0-9a-f]{64}$/;
@@ -201,7 +201,7 @@ export default {
       {
         headers: {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'guoapp-update',
+          'User-Agent': 'megaguo-update',
         },
       },
     );

@@ -1,4 +1,4 @@
-package com.guoapp
+package com.megaguo
 
 import android.content.BroadcastReceiver
 import android.content.Context

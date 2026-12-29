@@ -22,7 +22,7 @@ import (
 
 const (
 	moduleMinAPIVersion = 1
-	moduleAPIVersion    = 2
+	moduleAPIVersion    = 3
 	moduleRuntimeJS     = "js"
 	moduleDirectory     = "modules"
 	moduleManifest      = "manifest.json"
