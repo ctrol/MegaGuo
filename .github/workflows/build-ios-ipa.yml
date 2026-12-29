@@ -1,0 +1,91 @@
+name: Build iOS IPA (unsigned / sideload)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: '可选构建号（留空则用 pubspec.yaml 里的）'
+        type: string
+        default: ''
+  push:
+    branches: [main, master]
+    paths:
+      - 'lib/**'
+      - 'ios/**'
+      - 'scripts/**'
+      - 'native/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/build-ios-ipa.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOPROXY: https://proxy.golang.org,direct
+  GOSUMDB: sum.golang.org
+  PYTHONUTF8: '1'
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.1'
+          cache-dependency-path: native/go.sum
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Check tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod --version
+          go version
+          flutter --version
+          flutter precache --ios
+
+      - name: Flutter deps
+        run: flutter pub get --enforce-lockfile
+
+      - name: Build unsigned iOS IPA
+        env:
+          PACKAGE_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build_ios.py
+          ls -lh dist/ios/
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meiguo-ios-unsigned
+          path: dist/ios/*
+          if-no-files-found: error
+          retention-days: 14
