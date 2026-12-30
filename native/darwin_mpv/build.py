@@ -33,8 +33,8 @@ SOURCES = {
 PREBUILT_BASE = 'https://github.com/ctrol/megaguo/releases/download/ios-native-deps'
 PREBUILT_ASSETS = {
     ('ios', 'arm64'): (
-        'mpv-ios-arm64-0.42.0-20261206.tar.gz',
-        '45e3dc2855757cfdac6d12a21d7f251b1a8ec46e2306f3bb32900f2f2b5ce23b',
+        'mpv-ios-arm64-0.42.0-20261230.tar.gz',
+        'bf24bfa17da293d0cdbc2401ff79e040a3f4e1b5312f7cdc458d2a1722cf3e07',
     ),
     ('iossimulator', 'universal'): (
         'mpv-iossimulator-universal-0.42.0-20261206.tar.gz',
