@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Intel macOS runner 队列更空闲，交叉编译 arm64 iOS IPA 完全兼容
-        runner: [macos-15-intel]
+        # 换用新一代 macOS 26 镜像（Intel + arm64 两条队列并行竞争，谁先拿到机器谁出包）
+        runner: [macos-26-intel, macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
