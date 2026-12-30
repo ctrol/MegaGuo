@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 串行使用 macos-14 标签，避开拥堵的 macos-latest / macos-15 队列
-        runner: [macos-14]
+        # 使用已验证可分配到 runner 的 macos-latest，单 job 串行
+        runner: [macos-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
