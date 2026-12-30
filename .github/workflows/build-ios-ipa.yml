@@ -56,10 +56,12 @@ jobs:
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
+        timeout-minutes: 15
         with:
           flutter-version: '3.47.9'
           channel: stable
-          cache: true
+          # 不依赖 Actions cache 服务（故障期间缓存恢复会长时间挂起），直接用 runner 工具缓存里的 Flutter
+          cache: false
 
       - name: Check Xcode and CocoaPods
         shell: bash
@@ -82,6 +84,7 @@ jobs:
         run: flutter pub get --enforce-lockfile
 
       - name: Build unsigned iOS IPA
+        timeout-minutes: 60
         env:
           PACKAGE_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
