@@ -20,6 +20,7 @@ import '../widgets/contained_slider.dart';
 import '../widgets/follow_button.dart';
 import 'danmaku_overlay.dart';
 import 'episode_grid.dart';
+import 'cast_page.dart';
 import 'fade_presence.dart';
 import 'mini_player.dart';
 import 'playback_sheets.dart';
@@ -955,6 +956,14 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
+        if (castSupported)
+          IconButton(
+            onPressed: () => unawaited(startCast(context, session)),
+            icon: const Icon(Icons.cast_rounded),
+            color: Colors.white,
+            tooltip: tr('投屏'),
+            style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+          ),
         FollowIcon(
           store: widget.store,
           drama: session.detail.drama,

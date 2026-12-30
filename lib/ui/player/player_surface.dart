@@ -930,6 +930,8 @@ class PlayerSurfaceState extends State<PlayerSurface> {
     }
 
     final showDesktopMini = desktop && hasMini && fits(_iconSlot);
+    // 投屏优先保留在播放界面工具栏，窄屏不再被挤进“更多”菜单
+    final showCast = castSupported && fits(_iconSlot);
     final showSpeed = fits(speedWidth);
     final showQuality = fits(qualityWidth);
     final showWide = canWide && fits(_iconSlot);
@@ -942,7 +944,6 @@ class PlayerSurfaceState extends State<PlayerSurface> {
         : hasMini && fits(_iconSlot);
     final showSleep = fits(_iconSlot);
     final showBackground = hasBackground && fits(_iconSlot);
-    final showCast = castSupported && fits(_iconSlot);
     final danmakuLabel = _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕');
     final backgroundLabel = _session.backgroundPlayback
         ? tr('关闭后台播放')

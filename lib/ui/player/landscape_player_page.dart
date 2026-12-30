@@ -750,6 +750,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   tr('小窗'),
                   onMiniWindow,
                 ),
+              if (castSupported)
+                _icon(
+                  Icons.cast_rounded,
+                  tr('投屏'),
+                  () => unawaited(startCast(context, _session)),
+                ),
               _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
             ],
           ),
@@ -917,6 +923,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   Icons.picture_in_picture_alt_rounded,
                   tr('小窗'),
                   onMiniWindow,
+                ),
+              if (castSupported)
+                _icon(
+                  Icons.cast_rounded,
+                  tr('投屏'),
+                  () => unawaited(startCast(context, session)),
                 ),
               _icon(
                 Icons.settings_rounded,

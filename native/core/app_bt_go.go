@@ -8,10 +8,28 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 )
+
+// 站源磁力往往只带 1 个 tracker，移动网络下 UDP/DHT 又容易受限；
+// 给所有种子补充公共 tracker  tiers，显著加快找 peer 和首帧起播。
+var btExtraTrackers = [][]string{
+	{
+		"udp://tracker.opentrackr.org:1337/announce",
+		"udp://open.stealth.si:80/announce",
+		"udp://tracker.torrent.eu.org:451/announce",
+		"udp://tracker.moeking.me:6969/announce",
+		"udp://tracker.btzoo.eu:80/announce",
+		"udp://explodie.org:6969/announce",
+		"udp://tracker.theoks.net:6969/announce",
+		"udp://p4p.arenabg.com:1337/announce",
+		"udp://open.demonii.com:1337/announce",
+		"http://bttracker.debian.org:6969/announce",
+	},
+}
 
 type nativeBTEngine struct {
 	mu       sync.Mutex
@@ -28,6 +46,14 @@ func newNativeBTEngine(dataDir string) (btEngine, error) {
 	config := torrent.NewDefaultClientConfig()
 	config.DataDir = filepath.Join(dataDir, "bt")
 	config.ListenPort = 0
+	// 失效 tracker 默认退避到 30 分钟，缩短到 20 秒~3 分钟以便尽快切换可用 tracker
+	config.FailedAnnounceMinInterval = 20 * time.Second
+	config.FailedAnnounceMaxInterval = 3 * time.Minute
+	config.DisableTrackers = false
+	config.DisablePEX = false
+	config.PeriodicallyAnnounceTorrentsToDht = true
+	config.EstablishedConnsPerTorrent = 80
+	config.HalfOpenConnsPerTorrent = 40
 	client, err := torrent.NewClient(config)
 	if err != nil {
 		return nil, err
@@ -56,6 +82,7 @@ func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorren
 				e.mu.Unlock()
 				return nil, fmt.Errorf("添加种子失败：%w", err)
 			}
+			handle.AddTrackers(btExtraTrackers)
 			e.torrents[hash] = handle
 		}
 	} else {
@@ -77,6 +104,7 @@ func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorren
 				e.mu.Unlock()
 				return nil, fmt.Errorf("添加磁力任务失败：%w", err)
 			}
+			handle.AddTrackers(btExtraTrackers)
 			e.torrents[hash] = handle
 		}
 	}

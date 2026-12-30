@@ -242,6 +242,8 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
   private var overlay: UIView?
   private var playbackFailed = false
   private var lastState: [String: Any] = [:]
+  private var desiredRate: Float = 1
+  private var pendingPosition: Double = 0
 
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "duanju/airplay", binaryMessenger: messenger)
@@ -258,18 +260,17 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
       case "play":
         result(self.play(args))
       case "pause":
-        self.player?.pause()
-        self.notify()
+        self.pause()
         result(nil)
       case "resume":
-        self.player?.setRate(Float(args["rate"] as? Double ?? 1), time: .invalid, atHostTime: .invalid)
+        self.applyRate(Float(args["rate"] as? Double ?? 1))
         self.notify()
         result(nil)
       case "seek":
         self.seek(args)
         result(nil)
       case "setRate":
-        self.player?.setRate(Float(args["rate"] as? Double ?? 1), time: .invalid, atHostTime: .invalid)
+        self.applyRate(Float(args["rate"] as? Double ?? 1))
         result(nil)
       case "stop":
         self.stop()
@@ -322,6 +323,49 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     playerLayer = layer
   }
 
+  private func onMain(_ work: @escaping () -> Void) {
+    if Thread.isMainThread {
+      work()
+    } else {
+      DispatchQueue.main.async(execute: work)
+    }
+  }
+
+  private func pause() {
+    desiredRate = 0
+    player?.pause()
+    notify()
+  }
+
+  /// setRate(_:time:atHostTime:) 要求 AVPlayerItem 已 readyToPlay，否则会抛 NSException。
+  private func applyRate(_ rate: Float) {
+    desiredRate = rate
+    guard let p = player, p.currentItem?.status == .readyToPlay else {
+      notify()
+      return
+    }
+    p.setRate(rate, time: .invalid, atHostTime: .invalid)
+    notify()
+  }
+
+  private func applyPlaybackState() {
+    guard let p = player, p.currentItem?.status == .readyToPlay else { return }
+    let rate = desiredRate
+    let position = pendingPosition
+    pendingPosition = 0
+    guard rate > 0 else { return }
+    if position > 0 {
+      let target = CMTime(seconds: position, preferredTimescale: 1000)
+      Task { @MainActor [weak p] in
+        await p?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        guard let p, p.currentItem?.status == .readyToPlay else { return }
+        p.setRate(rate, time: .invalid, atHostTime: .invalid)
+      }
+    } else {
+      p.setRate(rate, time: .invalid, atHostTime: .invalid)
+    }
+  }
+
   private func play(_ args: [String: Any]) -> Bool {
     guard let urlString = args["url"] as? String, let url = URL(string: urlString) else {
       return false
@@ -330,26 +374,19 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     guard let p = player else { return false }
     itemStatus?.invalidate()
     playbackFailed = false
+    desiredRate = Float(args["rate"] as? Double ?? 1)
+    pendingPosition = args["position"] as? Double ?? 0
     let item = AVPlayerItem(url: url)
-    itemStatus = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+    itemStatus = item.observe(\.status, options: [.new, .initial]) { [weak self] observed, _ in
       guard let self else { return }
       if observed.status == .failed {
         self.playbackFailed = true
         self.notify()
+      } else if observed.status == .readyToPlay {
+        self.onMain { self.applyPlaybackState() }
       }
     }
     p.replaceCurrentItem(with: item)
-    let rate = Float(args["rate"] as? Double ?? 1)
-    let position = args["position"] as? Double ?? 0
-    if position > 0 {
-      let target = CMTime(seconds: position, preferredTimescale: 1000)
-      Task { @MainActor [weak p] in
-        await p?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        p?.setRate(rate, time: .invalid, atHostTime: .invalid)
-      }
-    } else {
-      p.setRate(rate, time: .invalid, atHostTime: .invalid)
-    }
     notify()
     return true
   }
@@ -360,6 +397,10 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     let current = CMTimeGetSeconds(p.currentTime())
     let target = args["position"] as? Double ?? (current + (args["delta"] as? Double ?? 0))
     let clamped = min(max(target, 0), duration > 0 ? duration : target)
+    if item.status != .readyToPlay {
+      pendingPosition = clamped
+      return
+    }
     let targetTime = CMTime(seconds: clamped, preferredTimescale: 1000)
     Task { @MainActor [weak self] in
       await p.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -380,6 +421,8 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     player = nil
     playerLayer = nil
     playbackFailed = false
+    desiredRate = 1
+    pendingPosition = 0
     dismissOverlay()
     notify()
   }
