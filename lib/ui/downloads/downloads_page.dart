@@ -12,6 +12,7 @@ import '../../models.dart';
 import '../../native_messages.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
+import '../detail/episode_filter_bar.dart';
 import '../shell/app_shell.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -1195,6 +1196,11 @@ class _JobRow extends StatelessWidget {
                               SourceTag(job.drama.source),
                             ],
                           ),
+                          if (job.episode.hasTorrentMeta)
+                            EpisodeMetaLine(
+                              episode: job.episode,
+                              color: colors.onSurfaceVariant,
+                            ),
                           LinearProgressIndicator(
                             value: job.converting ? converted : job.progress,
                             minHeight: 4,

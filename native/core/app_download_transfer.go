@@ -44,6 +44,9 @@ type nativeDownloadFileState struct {
 
 func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDownloadJob, media ProviderMedia) (nativeDownloadResult, error) {
 	ctx = providerMediaContext(ctx, media.Credentials)
+	if media.hasBT() {
+		return manager.transferBT(ctx, job, media)
+	}
 	bundle := nativeDownloadBundle{quality: media.Quality, playlists: map[string][]byte{}}
 	parsed, err := url.Parse(media.URL)
 	if err != nil || !IsProviderHTTPMediaURL(media.URL) {
