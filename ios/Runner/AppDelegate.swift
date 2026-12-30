@@ -312,7 +312,7 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     layer.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
     layer.opacity = 0
     keyWindow?.layer.addSublayer(layer)
-    externalStatus = p.observe(\.externalPlaybackActive, options: [.initial, .new]) { [weak self] _, _ in
+    externalStatus = p.observe(\.isExternalPlaybackActive, options: [.initial, .new]) { [weak self] _, _ in
       self?.notify()
     }
     playerStatus = p.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
@@ -342,11 +342,11 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     let rate = Float(args["rate"] as? Double ?? 1)
     let position = args["position"] as? Double ?? 0
     if position > 0 {
-      p.seek(
-        to: CMTime(seconds: position, preferredTimescale: 1000),
-        toleranceBefore: .zero,
-        toleranceAfter: .zero
-      ) { [weak p] _ in p?.setRate(rate) }
+      let target = CMTime(seconds: position, preferredTimescale: 1000)
+      Task { @MainActor [weak p] in
+        await p?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        p?.setRate(rate)
+      }
     } else {
       p.setRate(rate)
     }
@@ -360,11 +360,11 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     let current = CMTimeGetSeconds(p.currentTime())
     let target = args["position"] as? Double ?? (current + (args["delta"] as? Double ?? 0))
     let clamped = min(max(target, 0), duration > 0 ? duration : target)
-    p.seek(
-      to: CMTime(seconds: clamped, preferredTimescale: 1000),
-      toleranceBefore: .zero,
-      toleranceAfter: .zero
-    ) { [weak self] _ in self?.notify() }
+    let targetTime = CMTime(seconds: clamped, preferredTimescale: 1000)
+    Task { @MainActor [weak self] in
+      await p.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero)
+      self?.notify()
+    }
   }
 
   private func stop() {
@@ -385,7 +385,7 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
   }
 
   private func snapshot() -> [String: Any] {
-    let active = player?.externalPlaybackActive ?? false
+    let active = player?.isExternalPlaybackActive ?? false
     let playing = player.map { $0.timeControlStatus == .playing } ?? false
     let current = player?.currentTime()
     let position = current.map { $0.isValid ? CMTimeGetSeconds($0) : 0 } ?? 0
