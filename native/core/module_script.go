@@ -147,12 +147,21 @@ type jsMedia struct {
 	CENCKey        []byte         `json:"cencKey"`
 	Quality        int            `json:"quality"`
 	DurationMS     int64          `json:"durationMs"`
+	Magnet         string         `json:"magnet"`
+	InfoHash       string         `json:"infoHash"`
+	TorrentURL     string         `json:"torrentUrl"`
+	FileIndex      *int           `json:"fileIndex"`
 	Variants       []jsMedia      `json:"variants"`
 }
 
 func (media jsMedia) providerMedia() ProviderMedia {
+	fileIndex := -1
+	if media.FileIndex != nil {
+		fileIndex = *media.FileIndex
+	}
 	converted := ProviderMedia{MediaTransform: media.MediaTransform, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
-		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond}
+		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond,
+		Magnet: media.Magnet, InfoHash: media.InfoHash, TorrentURL: media.TorrentURL, FileIndex: fileIndex}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &MediaCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
 			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata}
@@ -168,7 +177,12 @@ func (media jsMedia) providerMedia() ProviderMedia {
 
 func moduleMedia(media ProviderMedia) jsMedia {
 	converted := jsMedia{MediaTransform: media.MediaTransform, URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
-		HLSKey: media.HLSKey, CENCKey: media.CENCKey, DurationMS: media.Duration.Milliseconds()}
+		HLSKey: media.HLSKey, CENCKey: media.CENCKey, DurationMS: media.Duration.Milliseconds(),
+		Magnet: media.Magnet, InfoHash: media.InfoHash, TorrentURL: media.TorrentURL}
+	if media.FileIndex >= 0 {
+		fileIndex := media.FileIndex
+		converted.FileIndex = &fileIndex
+	}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &jsCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
 			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata}
@@ -204,6 +218,10 @@ func (p *jsProvider) Descriptor() SourceDescriptor { return p.module.descriptor(
 
 func (p *jsProvider) ProvidesCapability(capability reflect.Type) bool {
 	return p.module.capabilities[capability]
+}
+
+func (p *jsProvider) TorrentCapability() bool {
+	return p.ProvidesCapability(reflect.TypeFor[TorrentProvider]())
 }
 
 func (p *jsProvider) Categories(ctx context.Context, force bool) ([]Category, error) {
@@ -276,6 +294,19 @@ func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia
 		return ProviderMedia{}, err
 	}
 	result := media.providerMedia()
+	if result.hasBT() {
+		if !p.TorrentCapability() {
+			return ProviderMedia{}, errors.New("站源未声明 torrent 能力")
+		}
+		if _, _, _, err := result.btAddress(); err != nil {
+			return ProviderMedia{}, err
+		}
+		if result.TorrentURL != "" {
+			if _, err := p.allowedAddress(result.TorrentURL); err != nil {
+				return ProviderMedia{}, err
+			}
+		}
+	}
 	if err := result.validateTransforms(); err != nil {
 		return ProviderMedia{}, err
 	}

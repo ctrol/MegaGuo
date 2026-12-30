@@ -190,11 +190,9 @@ Windows 管理员可按需为本次运行启用小型内存转储，默认关闭
 - 如不同意以上条款，**请立即停止使用并卸载本应用**。
 - 如认为本项目侵犯了你的合法权益，请通过 Issue 联系，核实后会及时处理。
 
-## 致谢
+## 项目仓库
 
-感谢以下赞助者对本项目的支持：
-
-- [mnyyds](https://github.com/mnyyds)
+- [ctrol/MegaGuo](https://github.com/ctrol/MegaGuo)
 
 ## 许可
 

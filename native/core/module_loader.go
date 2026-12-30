@@ -47,6 +47,7 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"metadata":        {reflect.TypeFor[MetadataEnricher]()},
 	"catalogState":    {reflect.TypeFor[CatalogStateful]()},
 	"mediaAuth":       {reflect.TypeFor[MediaAuthorizer]()},
+	"torrent":         {reflect.TypeFor[TorrentProvider]()},
 }
 
 type ModuleRanking struct {
@@ -209,6 +210,9 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 	}
 	if capabilities[reflect.TypeFor[CoverDecryptProvider]()] && manifest.API < 2 {
 		return manifest, nil, errors.New("coverDecrypt 能力需要 api 为 2")
+	}
+	if capabilities[reflect.TypeFor[TorrentProvider]()] && manifest.API < 3 {
+		return manifest, nil, errors.New("torrent 能力需要 api 为 3")
 	}
 	if capabilities[reflect.TypeFor[MediaAuthorizer]()] != (len(manifest.MediaAuthPaths) > 0) {
 		return manifest, nil, errors.New("媒体鉴权能力与 mediaAuthPaths 须同时声明")

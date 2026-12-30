@@ -1,15 +1,16 @@
-//go:build !ios
-
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
 )
 
 type nativeBTEngine struct {
@@ -34,33 +35,64 @@ func newNativeBTEngine(dataDir string) (btEngine, error) {
 	return &nativeBTEngine{client: client, torrents: map[string]*torrent.Torrent{}}, nil
 }
 
-func (e *nativeBTEngine) Resolve(ctx context.Context, address string) (btTorrent, error) {
-	magnet, hash, err := normalizeBTAddress(address)
-	if err != nil {
-		return nil, err
-	}
+func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorrent, error) {
+	var (
+		handle *torrent.Torrent
+		hash   string
+	)
 	e.mu.Lock()
-	handle, exists := e.torrents[hash]
-	if !exists {
-		handle, err = e.client.AddMagnet(magnet)
+	if len(source.Torrent) > 0 {
+		info, err := metainfo.Load(bytes.NewReader(source.Torrent))
 		if err != nil {
 			e.mu.Unlock()
-			return nil, err
+			return nil, errors.New("种子文件无效")
 		}
-		e.torrents[hash] = handle
+		hash = info.HashInfoBytes().String()
+		if existing, ok := e.torrents[hash]; ok {
+			handle = existing
+		} else {
+			handle, err = e.client.AddTorrent(info)
+			if err != nil {
+				e.mu.Unlock()
+				return nil, fmt.Errorf("添加种子失败：%w", err)
+			}
+			e.torrents[hash] = handle
+		}
+	} else {
+		address, normalized, err := normalizeBTAddress(source.Address)
+		if err != nil {
+			if source.Hash == "" {
+				e.mu.Unlock()
+				return nil, err
+			}
+			address = btMagnetPrefix + strings.ToLower(strings.TrimSpace(source.Hash))
+			normalized = strings.ToLower(strings.TrimSpace(source.Hash))
+		}
+		hash = normalized
+		if existing, ok := e.torrents[hash]; ok {
+			handle = existing
+		} else {
+			handle, err = e.client.AddMagnet(address)
+			if err != nil {
+				e.mu.Unlock()
+				return nil, fmt.Errorf("添加磁力任务失败：%w", err)
+			}
+			e.torrents[hash] = handle
+		}
 	}
 	e.mu.Unlock()
 	if handle.Info() == nil {
 		select {
 		case <-handle.GotInfo():
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, errors.New("获取种子信息超时，请检查磁力链接或网络")
 		}
 	}
 	return &nativeBTTorrent{t: handle, hash: hash}, nil
 }
 
 func (e *nativeBTEngine) Status(hash string) (map[string]any, bool) {
+	hash = strings.ToLower(strings.TrimSpace(hash))
 	e.mu.Lock()
 	handle, ok := e.torrents[hash]
 	e.mu.Unlock()
@@ -71,6 +103,7 @@ func (e *nativeBTEngine) Status(hash string) (map[string]any, bool) {
 }
 
 func (e *nativeBTEngine) Cancel(hash string) bool {
+	hash = strings.ToLower(strings.TrimSpace(hash))
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	handle, ok := e.torrents[hash]
@@ -129,37 +162,19 @@ func (h *nativeBTTorrent) Files() []btFileInfo {
 	return result
 }
 
-func (h *nativeBTTorrent) ReadAt(fileIndex int, offset int64, buf []byte) (int, error) {
+func (h *nativeBTTorrent) OpenReader(fileIndex int) (btFileReader, error) {
 	files := h.t.Files()
 	if fileIndex < 0 || fileIndex >= len(files) {
-		return 0, io.EOF
+		return nil, errors.New("种子文件不存在")
 	}
 	file := files[fileIndex]
-	if offset < 0 || offset >= file.Length() {
-		return 0, io.EOF
+	if file.Length() <= 0 {
+		return nil, errors.New("种子文件为空")
 	}
-	file.Download()
 	reader := file.NewReader()
-	defer reader.Close()
 	reader.SetResponsive()
-	if _, err := reader.Seek(offset, io.SeekStart); err != nil {
-		return 0, err
-	}
-	total := 0
-	for total < len(buf) {
-		n, err := reader.Read(buf[total:])
-		total += n
-		if err != nil {
-			if err == io.EOF && total > 0 {
-				return total, nil
-			}
-			return total, err
-		}
-		if n == 0 {
-			return total, io.EOF
-		}
-	}
-	return total, nil
+	reader.SetReadahead(btDefaultReadahead)
+	return reader, nil
 }
 
 func (h *nativeBTTorrent) Close() error { return nil }

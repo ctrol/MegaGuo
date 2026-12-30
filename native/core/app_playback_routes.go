@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -32,10 +33,14 @@ func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoic
 	seen := map[string]bool{}
 	qualities := map[int]bool{}
 	for _, option := range append([]ProviderMedia{media}, media.Variants...) {
-		if !IsProviderHTTPMediaURL(option.URL) {
+		isBT := option.hasBT()
+		if !IsProviderHTTPMediaURL(option.URL) && !isBT {
 			continue
 		}
 		identity := option.URL + "\x00" + option.Referer + "\x00" + hex.EncodeToString(option.CENCKey) + "\x00" + hex.EncodeToString(option.HLSKey)
+		if isBT {
+			identity += "\x00bt\x00" + option.Magnet + "\x00" + option.InfoHash + "\x00" + option.TorrentURL + "\x00" + strconv.Itoa(option.FileIndex)
+		}
 		if option.MediaTransform != (MediaTransform{}) {
 			identity += "\x00" + option.MediaTransform.Playlist + "\x00" + option.MediaTransform.Segment
 		}
@@ -88,6 +93,9 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		return nativePlan{}, errors.New("该集没有其他可用的播放线路")
 	}
 	media := choice.media[choice.index]
+	if media.hasBT() {
+		return engine.nativeOpenBTPlayback(ctx, choice, media)
+	}
 	if !IsProviderHTTPMediaURL(media.URL) {
 		return nativePlan{}, errors.New("站源未返回有效的播放地址")
 	}

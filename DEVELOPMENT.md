@@ -145,9 +145,21 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 
 站源模块声明 `api: 3` 与 `capabilities: ["torrent"]` 后可在 `resolveMedia` 返回 `magnet` / `infoHash` 与 `fileIndex`，传输与播放由宿主接管，站源体系与播放器均不改动。
 
-- Android、Windows、macOS、Linux：`native/core/app_bt_go.go` 用 `github.com/anacrolix/torrent`（MPL 2.0）做 BT 传输，`native/core/app_stream_bt.go` 把种子文件映射为本机 HTTP Range 流地址，复用现有 `nativeStreamServer` 会话与投屏 LAN 地址；FFI 新增 `btResolve`、`btStatus`、`btCancel`。
-- iOS：`native/core/app_bt_ios.go` 不链接 Go BT 引擎，改由 `ios/Runner/BtTorrentBridge.swift` 通过 `megaguo/bt` 通道调用 libtorrent 桥接；执行 `python3 scripts/setup_ios_libtorrent.py --itorent <XITRIX/iTorrent 检出目录>` 导入 `LibTorrent-Swift` 与 `GCDWebServer` 并生成 `ios/Runner/BtTorrentSession.swift` 模板，在 macOS + Xcode 环境接入 libtorrent 2.0.11 XCFramework、Boost、OpenSSL 与后台保活后校对模板并实机验证。
-- BT 暂存数据放在 `cacheDir/bt`，不进备份与 WebDAV 同步。libtorrent 为 BSD-3-Clause、GCDWebServer 为 MIT；`anacrolix/torrent` 为 MPL 2.0，发行包需保留其许可声明与源码获取方式。
+- 全平台（含 iOS）：`native/core/app_bt_go.go` 用 `github.com/anacrolix/torrent`（MPL 2.0）做 BT 传输，iOS 构建需带 `-tags purego_utp`（见 `scripts/build_ios.py`）以绕开 cgo 版 go-libutp；`native/core/app_stream_bt.go` 把种子文件映射为本机 HTTP Range 流地址，复用现有 `nativeStreamServer` 会话与投屏 LAN 地址；FFI 新增 `btResolve`、`btStatus`、`btCancel`。iOS 需在 Info.plist 声明 `NSLocalNetworkUsageDescription`，用于 BT 节点与本机流访问。
+- `resolveMedia` 还可返回 `torrentUrl`（须命中模块 `hosts` 白名单，由宿主下载 `.torrent`，上限 16 MiB），或仅给 `magnet` / `infoHash`（hex 40 位或 base32 32 位）。未指定 `fileIndex` 时宿主自动选取体积最大的视频文件。
+- BT 暂存数据放在 `cacheDir/bt`，不进备份与 WebDAV 同步。`anacrolix/torrent` 为 MPL 2.0，发行包需保留其许可声明与源码获取方式。
+- 模块侧只需在 `resolveMedia` 返回 BT 字段，例如磁力搜索站按关键词返回结果后：
+  ```js
+  resolveMedia(task) {
+    // task.chapter.videoUrl / task.chapter.id 由站点决定，这里假设分集里存的是 info hash
+    return {
+      magnet: "magnet:?xt=urn:btih:" + task.chapter.videoUrl,
+      fileIndex: 0, // 可省略，省略时自动选择最大的视频文件
+    };
+  }
+  ```
+  自备种子库可把种子清单放在模块状态里（`host.saveState`），`search` 返回条目、`resolveMedia` 返回对应 `magnet`，或把 `.torrent` 放在 `hosts` 白名单域名下返回 `torrentUrl`。
+- 两类源的选型：磁力搜索站（如 BTDigg、TorrentGalaxy 等有搜索接口或列表页的站点）做成普通 HTTP 站源，搜索、详情、分集结构照旧，仅 `resolveMedia` 输出磁力；自备种子库做成 `allowEmptyCatalog` 的离线站源，条目直接来自模块内置清单或用户导入的文本。播放、缓存、投屏、后台音频等沿用现有链路。
 
 ## 发布
 
@@ -180,7 +192,7 @@ Android 签名只用仓库 Secrets：`SIGNING_KEYSTORE_BASE64`、`SIGNING_KEYSTO
 
 Windows 数据目录为 `%APPDATA%\<包名>`：`Runner.rc` 不设 CompanyName，ProductName 为包名，`path_provider` 据此拼出应用支持目录。删除不影响使用的缓存（`covers-v1/`、`catalogs.json`、`rankings.json`）放在 `getApplicationCacheDirectory()` 给出的目录，Windows 为 `%LOCALAPPDATA%\<包名>`，便携版为 `userdata\cache`；初始化时由 `moveLegacyNativeCache` 把数据目录里的旧缓存搬过去，新增缓存文件要写进 `cacheDirectory` 并加到这份清单。站源的 `CatalogState`（红果设备、辅助设备和列表游标）不算缓存，存在数据目录的 `provider-states.json`，旧版写在 `catalogs.json` 里的会在首次启动时迁出。旧版数据在 `%APPDATA%\真果鉴\真果鉴`，`lib/windows_data_migration.dart` 在启动最早阶段检查：新目录为空且旧目录存在时整个改名移入；新目录已有内容或移动失败都不处理，失败写入日志。Android TV 横幅 `tv_banner.png` 只有图标不带文字，改名不用重新生成。
 
-关于页的重建版 GitHub、Telegram 交流群组和更新频道链接分别取环境变量 `PROJECT_URL`、`TELEGRAM_GROUP_URL`、`TELEGRAM_CHANNEL_URL`（CI 取同名仓库变量），由 `scripts/app_build.py` 作为 `--dart-define` 传给 Flutter；没设的链接在关于页不显示，直接 `flutter run` 时需自行加 `--dart-define`。`PROJECT_URL` 同时注入 Go 的 `nativeProjectURL`，检查更新只接受 `{PROJECT_URL}/releases/` 开头的发布页，没设时启动不提示更新，手动检查更新会提示没有配置。
+关于页的项目仓库链接取环境变量 `PROJECT_URL`（默认 `https://github.com/ctrol/MegaGuo`），Telegram 交流群组和更新频道分别取 `TELEGRAM_GROUP_URL`、`TELEGRAM_CHANNEL_URL`（CI 取同名仓库变量），由 `scripts/app_build.py` 作为 `--dart-define` 传给 Flutter；没设的 Telegram 链接在关于页不显示。`PROJECT_URL` 同时注入 Go 的 `nativeProjectURL`，检查更新只接受 `{PROJECT_URL}/releases/` 开头的发布页，没设时启动不提示更新，手动检查更新会提示没有配置。
 
 ## 检查更新与使用统计
 

@@ -82,8 +82,8 @@ def build_core(simulator=False, bundles=()):
             'GOOS': 'ios', 'GOARCH': architecture, 'CC': compiler,
             'CGO_CFLAGS': flags, 'CGO_LDFLAGS': flags,
         }
-        run([go, 'build', '-trimpath', '-buildmode=c-archive', *app.go_arguments,
-             '-o', str(output), './bridge'], cwd=root / 'native', env=build_env)
+        run([go, 'build', '-trimpath', '-buildmode=c-archive', '-tags', 'purego_utp',
+             *app.go_arguments, '-o', str(output), './bridge'], cwd=root / 'native', env=build_env)
         shutil.copy2(output.with_suffix('.h'), headers / 'DuanjuCore.h')
         libraries.append((sdk, output, headers))
     arguments = ['xcodebuild', '-create-xcframework']

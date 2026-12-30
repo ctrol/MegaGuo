@@ -2,6 +2,14 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.8+120
+
+- 关于页移除赞助方，改为显示本应用仓库 `ctrol/MegaGuo` 与原作者仓库链接。
+- 应用在 iOS 主屏与系统中统一显示中文名「魅果」，英文区域同样为「魅果」（Bundle 显示名与名称均在构建阶段写入）。
+- 磁力 / BT 站源模块：模块可声明 `api: 3` 与 `capabilities: ["torrent"]`，在 `resolveMedia` 返回 `magnet`、`infoHash`、`torrentUrl` 与 `fileIndex`，由宿主完成种子解析、文件挑选（默认最大视频文件）和本机 HTTP Range 流播放；`torrentUrl` 受模块 `hosts` 白名单约束，下载上限 16 MiB。新增 `module_torrent_test.go` 覆盖能力校验与地址白名单（开发快照，需实机验证）。
+- BT 播放引擎全平台统一为 Go `anacrolix/torrent`，iOS 构建加 `purego_utp` 标签；移除 iOS 的 Swift libtorrent 桥接、`megaguo/bt` 通道与旧接入脚本，Info.plist 新增本地网络用途说明。
+- 流式读取改为按需 `OpenReader`、32 MiB 预读与响应式调度，支持 `bytes=-N` 后缀 Range 与 HEAD 请求。
+
 ## 2.0.7+119
 
 - 在线站源模块迁至 `ctrol/ModuleBase` 仓库的 `GuoApp/` 目录，模块商店改为读取该目录的索引（开发快照，需实机验证）。

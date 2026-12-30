@@ -101,7 +101,13 @@ Map<TelevisionDecoder, String> get _androidDecoders => {
 };
 List<List<(String, String)>> get _links => [
   [
-    (tr('GitHub · 重建版'), const String.fromEnvironment('PROJECT_URL')),
+    (
+      tr('GitHub · 项目仓库'),
+      const String.fromEnvironment(
+        'PROJECT_URL',
+        defaultValue: 'https://github.com/ctrol/MegaGuo',
+      ),
+    ),
     (tr('GitHub · 原作者'), 'https://github.com/fish2018'),
   ],
   [
@@ -111,7 +117,6 @@ List<List<(String, String)>> get _links => [
       const String.fromEnvironment('TELEGRAM_CHANNEL_URL'),
     ),
   ],
-  [(tr('感谢赞助 · mnyyds'), 'https://github.com/mnyyds')],
 ];
 
 class SettingsSection extends StatelessWidget {

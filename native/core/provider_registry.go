@@ -174,6 +174,10 @@ type DanmakuPage struct {
 	Total     int64         `json:"total"`
 }
 
+type TorrentProvider interface {
+	TorrentCapability() bool
+}
+
 type DanmakuProvider interface {
 	DanmakuIDs(task Task) (series, video string, ok bool)
 	Danmaku(ctx context.Context, series, video string, startMS, durationMS int64) (DanmakuPage, error)

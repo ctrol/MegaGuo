@@ -22,6 +22,10 @@ type ProviderMedia struct {
 	HLSKey         []byte
 	CENCKey        []byte
 	Quality        int
+	Magnet         string
+	InfoHash       string
+	TorrentURL     string
+	FileIndex      int
 	Variants       []ProviderMedia
 }
 
