@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 单 runner 串行构建，避免多标签同时排队互相挤占 macOS 队列
-        runner: [macos-15]
+        # 使用自托管 xcode-27 runner，串行构建避免排队浪费
+        runner: [xcode-27]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
