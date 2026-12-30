@@ -1845,6 +1845,10 @@ class PlaybackFailure extends StatelessWidget {
                       onPressed: session.switchOnline,
                       child: Text(tr('改为在线播放')),
                     ),
+                  TextButton(
+                    onPressed: () => Navigator.maybePop(context),
+                    child: Text(tr('返回')),
+                  ),
                 ],
               ),
             ],
