@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 使用自托管 xcode-27 runner，串行构建避免排队浪费
-        runner: [xcode-27]
+        # 临时使用公有 macos-15 串行构建；xcode-27 上线后可切回
+        runner: [macos-15]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
