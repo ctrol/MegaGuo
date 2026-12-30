@@ -187,8 +187,15 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan mirrorResult, count)
+	stamp := time.Now().UnixNano()
 	launch := func(idx int) {
 		address := moduleIndexAddresses[idx]
+		// 索引经由多个 CDN 分发，旧缓存可能缺少新上架的模块，加上时间戳强制取最新
+		separator := "?"
+		if strings.Contains(address, "?") {
+			separator = "&"
+		}
+		address = fmt.Sprintf("%s%s_mg=%d", address, separator, stamp)
 		go func() {
 			raw, err := engine.fetchModuleResource(raceCtx, address, moduleIndexBytes)
 			if err == nil {
