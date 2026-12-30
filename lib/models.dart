@@ -357,7 +357,16 @@ class Episode {
           : fallback,
       vip = raw['vip'] == true,
       vertical = raw['vertical'] as bool?,
-      audio = raw['mediaType'] == 'audio';
+      audio = raw['mediaType'] == 'audio',
+      mediaSize = intValue(raw['mediaSize']),
+      seeders = raw['seeders'] == null ? null : intValue(raw['seeders']),
+      leechers = raw['leechers'] == null ? null : intValue(raw['leechers']),
+      resolution = raw['resolution'] as String? ?? '',
+      listedAt = raw['listedAt'] as String? ?? '',
+      tags = [
+        for (final tag in raw['tags'] as List? ?? const [])
+          if (tag is String && tag.isNotEmpty) tag,
+      ];
   final Map<String, dynamic> raw;
   final String id;
   final String title;
@@ -365,6 +374,35 @@ class Episode {
   final bool vip;
   final bool? vertical;
   final bool audio;
+  final int mediaSize;
+  final int? seeders;
+  final int? leechers;
+  final String resolution;
+  final String listedAt;
+  final List<String> tags;
+
+  bool get hasTorrentMeta =>
+      seeders != null ||
+      leechers != null ||
+      resolution.isNotEmpty ||
+      listedAt.isNotEmpty ||
+      mediaSize > 0 ||
+      tags.isNotEmpty;
+
+  String get sizeLabel {
+    if (mediaSize <= 0) return '';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var value = mediaSize.toDouble();
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    final text = value >= 100 || unit == 0
+        ? '${value.round()}'
+        : value.toStringAsFixed(value >= 10 ? 1 : 2);
+    return '$text${units[unit]}';
+  }
 
   static final _numbered = RegExp(
     r'^(第|ep\.?|e)?\s*\d+\s*[集章话話回期节節]?$',

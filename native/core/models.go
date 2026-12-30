@@ -77,6 +77,11 @@ type Chapter struct {
 	Referer        string          `json:"referer,omitempty"`
 	Vertical       *bool           `json:"vertical,omitempty"`
 	MediaType      string          `json:"mediaType,omitempty"`
+	Seeders        *int            `json:"seeders,omitempty"`
+	Leechers       *int            `json:"leechers,omitempty"`
+	Resolution     string          `json:"resolution,omitempty"`
+	ListedAt       string          `json:"listedAt,omitempty"`
+	Tags           []string        `json:"tags,omitempty"`
 }
 
 func (c Chapter) EpisodeString(fallback int) string {

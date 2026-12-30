@@ -177,4 +177,87 @@ void main() {
       expect(store.following(s1.id)?.seasonsSeeded, isFalse);
     },
   );
+
+  test('torrent episodes filter and sort by seed metadata', () async {
+    final repository = FakeRepository();
+    final chapters = [
+      Episode({
+        'currentEpisode': 1,
+        'title': 'A 1080P',
+        'resolution': '1080P',
+        'seeders': 5,
+        'leechers': 10,
+        'listedAt': '2026/12/20',
+        'mediaSize': 2990000000,
+        'tags': ['中字'],
+      }, 1),
+      Episode({
+        'currentEpisode': 2,
+        'title': 'B 4K',
+        'resolution': '4K',
+        'seeders': 50,
+        'leechers': 2,
+        'listedAt': '2026/12/26',
+        'mediaSize': 5000000000,
+      }, 2),
+      Episode({
+        'currentEpisode': 3,
+        'title': 'C 1080P',
+        'resolution': '1080P',
+        'seeders': 20,
+        'leechers': 30,
+        'listedAt': '2026/12/22',
+        'mediaSize': 3000000000,
+        'tags': ['中字'],
+      }, 3),
+      Episode({
+        'currentEpisode': 4,
+        'title': 'D',
+        'seeders': 1,
+        'leechers': 1,
+        'listedAt': '2026/12/01',
+        'mediaSize': 1000000000,
+      }, 4),
+    ];
+    repository.details[first.id] = DramaDetail(first, chapters);
+    final details = _open(repository, await openStore(), first);
+    await pumpEventQueue();
+
+    expect(details.hasEpisodes, isTrue);
+    expect(details.hasEpisodeMeta, isTrue);
+    expect(details.resolutionOptions, ['4K', '1080P']);
+    expect(details.hasUnresolvedEpisodes, isTrue);
+    expect(chapters.first.hasTorrentMeta, isTrue);
+    expect(chapters.first.sizeLabel, '2.78GB');
+    expect(chapters.first.tags, ['中字']);
+    expect(Episode({'currentEpisode': 1}, 1).hasTorrentMeta, isFalse);
+    expect(Episode({'currentEpisode': 1}, 1).sizeLabel, '');
+
+    details.setEpisodeSort(EpisodeSortOrder.seeders);
+    expect(details.episodes.map((episode) => episode.number), [2, 3, 1, 4]);
+    details.setEpisodeSort(EpisodeSortOrder.date);
+    expect(details.episodes.map((episode) => episode.number), [2, 3, 1, 4]);
+    details.setEpisodeSort(EpisodeSortOrder.size);
+    expect(details.episodes.map((episode) => episode.number), [2, 3, 1, 4]);
+    details.setEpisodeSort(EpisodeSortOrder.leechers);
+    expect(details.episodes.map((episode) => episode.number), [3, 1, 2, 4]);
+
+    details.setResolutionFilter('1080P');
+    expect(details.episodes.map((episode) => episode.number), [3, 1]);
+    expect(details.groupCount, 1);
+    details.setResolutionFilter(otherResolutionFilter);
+    expect(details.episodes.map((episode) => episode.number), [4]);
+    details.setResolutionFilter('');
+    details.setSubtitleOnly(true);
+    expect(details.episodes.map((episode) => episode.number), [3, 1]);
+
+    details.setResolutionFilter('4K');
+    expect(details.episodes, isEmpty);
+    expect(details.hasEpisodes, isTrue);
+    expect(details.filteringEpisodes, isTrue);
+
+    details.clearEpisodeFilters();
+    expect(details.episodes.map((episode) => episode.number), [1, 2, 3, 4]);
+    expect(details.filteringEpisodes, isFalse);
+  });
 }

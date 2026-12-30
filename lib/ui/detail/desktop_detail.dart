@@ -22,6 +22,7 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/motion/poster_flight.dart';
 import '../widgets/status_view.dart';
 import '../widgets/translated_text.dart';
+import 'episode_filter_bar.dart';
 
 const _tabularFigures = [FontFeature.tabularFigures()];
 const _namedWindowSize = 20;
@@ -344,6 +345,7 @@ class _DesktopDetailViewState extends State<DesktopDetailView> {
   var _currentCellKey = GlobalKey();
 
   String _syncedDrama = '';
+  String _syncedView = '';
   int _syncedCount = 0;
   int? _syncedCurrent;
   int _windowStart = 0;
@@ -383,8 +385,11 @@ class _DesktopDetailViewState extends State<DesktopDetailView> {
     final total = episodes.length;
     final windowSize = _windowSizeFor(episodes);
     final current = details.currentIndex;
+    final view =
+        '${details.episodeSort.name}|${details.resolutionFilter}|${details.subtitleOnly}';
 
     if (details.drama.id != _syncedDrama) {
+      _syncedView = view;
       _firstEpisodeReveal = _syncedDrama.isEmpty;
       _syncedDrama = details.drama.id;
       _currentCellKey = GlobalKey();
@@ -394,6 +399,16 @@ class _DesktopDetailViewState extends State<DesktopDetailView> {
       _expanded = false;
       _exceedsKey = null;
       _flashIndex = null;
+      _windowStart = total == 0
+          ? 0
+          : _snapWindowStart(details.resumeIndex, total, windowSize);
+      return;
+    }
+
+    if (view != _syncedView) {
+      _syncedView = view;
+      _syncedCount = total;
+      _syncedCurrent = current;
       _windowStart = total == 0
           ? 0
           : _snapWindowStart(details.resumeIndex, total, windowSize);
@@ -1106,6 +1121,10 @@ class _DesktopDetailViewState extends State<DesktopDetailView> {
                   onLocate: _locateCurrent,
                 ),
               ),
+              if (details.hasEpisodeMeta) ...[
+                const SizedBox(height: 12),
+                StaggerWave(wave: 5, child: EpisodeFilterBar(details: details)),
+              ],
               if (showRail) ...[
                 const SizedBox(height: 18),
                 StaggerWave(
@@ -1156,6 +1175,12 @@ class _DesktopDetailViewState extends State<DesktopDetailView> {
                           ],
                         ),
                       )
+                    : details.hasEpisodes
+                    ? StaggerWave(
+                        key: const ValueKey('filter-empty'),
+                        wave: 5,
+                        child: EpisodeFilterEmpty(details: details),
+                      )
                     : details.loading
                     ? StaggerWave(
                         key: const ValueKey('loading-grid'),
@@ -1191,10 +1216,10 @@ class _DesktopDetailViewState extends State<DesktopDetailView> {
   }) {
     final current = widget.details.currentIndex;
     final columns = _episodeColumns(availableWidth, named: named);
-    final cellHeight = math.max(
-      44.0,
-      MediaQuery.textScalerOf(context).scale(13.5) + 24,
-    );
+    final hasMeta = named && episodes.any((episode) => episode.hasTorrentMeta);
+    final cellHeight = hasMeta
+        ? math.max(64.0, MediaQuery.textScalerOf(context).scale(13.5) + 38)
+        : math.max(44.0, MediaQuery.textScalerOf(context).scale(13.5) + 24);
     final count = end - start;
 
     return RepaintBoundary(
@@ -3205,11 +3230,26 @@ class _DesktopEpisodeCellState extends State<_DesktopEpisodeCell> {
                 if (current)
                   Icon(Icons.play_arrow_rounded, size: 14, color: fg),
                 Expanded(
-                  child: Text(
-                    episode.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textStyle,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        episode.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textStyle,
+                      ),
+                      if (episode.hasTorrentMeta) ...[
+                        const SizedBox(height: 2),
+                        EpisodeMetaLine(
+                          episode: episode,
+                          color: fg.withValues(alpha: .74),
+                          fontSize: 11,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],

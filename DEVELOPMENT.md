@@ -146,6 +146,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 站源模块声明 `api: 3` 与 `capabilities: ["torrent"]` 后可在 `resolveMedia` 返回 `magnet` / `infoHash` 与 `fileIndex`，传输与播放由宿主接管，站源体系与播放器均不改动。
 
 - 全平台（含 iOS）：`native/core/app_bt_go.go` 用 `github.com/anacrolix/torrent`（MPL 2.0）做 BT 传输，iOS 构建需带 `-tags purego_utp`（见 `scripts/build_ios.py`）以绕开 cgo 版 go-libutp；`native/core/app_stream_bt.go` 把种子文件映射为本机 HTTP Range 流地址，复用现有 `nativeStreamServer` 会话与投屏 LAN 地址；FFI 新增 `btResolve`、`btStatus`、`btCancel`。iOS 需在 Info.plist 声明 `NSLocalNetworkUsageDescription`，用于 BT 节点与本机流访问。
+- 分集（`chapters`）还可携带可选的种子信息字段：`seeders`（做种数）、`leechers`（下载数）、`resolution`（清晰度，如 `4K`、`1080P`）、`listedAt`（收录时间，`YYYY/MM/DD`）、`tags`（标签数组，如 `["中字"]`）。任一处分集带这些字段时，详情页会在每条种子下展示大小、清晰度、做种/下载与收录时间，并提供清晰度、中字筛选和做种最多、下载最多、最新收录、文件最大排序；筛选排序只在本地展示层生效，分集 ID、播放和续播逻辑不变。
 - `resolveMedia` 还可返回 `torrentUrl`（须命中模块 `hosts` 白名单，由宿主下载 `.torrent`，上限 16 MiB），或仅给 `magnet` / `infoHash`（hex 40 位或 base32 32 位）。未指定 `fileIndex` 时宿主自动选取体积最大的视频文件。
 - BT 暂存数据放在 `cacheDir/bt`，不进备份与 WebDAV 同步。`anacrolix/torrent` 为 MPL 2.0，发行包需保留其许可声明与源码获取方式。
 - 模块侧只需在 `resolveMedia` 返回 BT 字段，例如磁力搜索站按关键词返回结果后：

@@ -31,6 +31,7 @@ import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
 import '../widgets/translated_text.dart';
 import 'desktop_detail.dart';
+import 'episode_filter_bar.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
 
@@ -565,7 +566,7 @@ class _DetailPageState extends State<DetailPage> {
     final left = padding.left;
     final right = padding.right;
     final drama = details.drama;
-    final episodes = details.episodes.isEmpty
+    final episodes = !details.hasEpisodes
         ? null
         : Padding(
             padding: EdgeInsets.fromLTRB(left, 8, right, 24),
@@ -580,10 +581,24 @@ class _DetailPageState extends State<DetailPage> {
                     child: _episodeHeader(details, m),
                   ),
                 ),
-                StaggerWave(
-                  wave: 5,
-                  child: _swipeGroups(details, m, gutter: 20),
-                ),
+                if (details.hasEpisodeMeta)
+                  StaggerWave(
+                    wave: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: EpisodeFilterBar(details: details),
+                    ),
+                  ),
+                if (details.episodes.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: EpisodeFilterEmpty(details: details),
+                  )
+                else
+                  StaggerWave(
+                    wave: 5,
+                    child: _swipeGroups(details, m, gutter: 20),
+                  ),
               ],
             ),
           );
@@ -875,7 +890,7 @@ class _DetailPageState extends State<DetailPage> {
       ),
       _episodeStage(
         details,
-        details.episodes.isEmpty
+        !details.hasEpisodes
             ? null
             : StaggerWave(
                 wave: 4,
@@ -887,7 +902,12 @@ class _DetailPageState extends State<DetailPage> {
                       constraints: const BoxConstraints(minHeight: 48),
                       child: _episodeHeader(details, _pad),
                     ),
-                    _swipeGroups(details, _pad, split: split),
+                    if (details.hasEpisodeMeta)
+                      EpisodeFilterBar(details: details),
+                    if (details.episodes.isEmpty)
+                      EpisodeFilterEmpty(details: details)
+                    else
+                      _swipeGroups(details, _pad, split: split),
                   ],
                 ),
               ),
@@ -1611,8 +1631,12 @@ class _DetailPageState extends State<DetailPage> {
 
   double _cellExtent(DramaDetails details, _Metrics m) {
     final named = episodesNamed(details.episodes);
-    final base = named && m.columns == 0 ? 44.0 : m.cell;
     final text = named && m.columns == 0 ? 14.0 : m.cellText;
+    final meta = details.episodes.any((episode) => episode.hasTorrentMeta);
+    if (named && meta) {
+      return math.max(64.0, MediaQuery.textScalerOf(context).scale(text) + 38);
+    }
+    final base = named && m.columns == 0 ? 44.0 : m.cell;
     return math.max(base, MediaQuery.textScalerOf(context).scale(text) + 24);
   }
 
@@ -1734,11 +1758,27 @@ class _EpisodeCell extends StatelessWidget {
                     ),
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: Text(
-                        episode.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: style,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            episode.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style,
+                          ),
+                          if (episode.hasTorrentMeta) ...[
+                            const SizedBox(height: 3),
+                            EpisodeMetaLine(
+                              episode: episode,
+                              color: current
+                                  ? style.color!.withValues(alpha: .82)
+                                  : colors.onSurfaceVariant,
+                              fontSize: math.max(10.5, metrics.cellText - 5),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   )
