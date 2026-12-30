@@ -14,7 +14,7 @@ Flutter `3.47.9`、Dart `3.12+`、Go `1.24.1+`、Python `3.10+`。
 
 ## 调试运行
 
-本仓库的站源以 JS 模块形式放在 `modules/source/<id>/`，索引为 `modules/index.json`；调试时把模块文件夹放进数据目录的 `modules` 下（见[站源模块](#站源模块)）；`modules/source/jsexample` 与 `native/module_example/jsexample` 是只返回假数据的示例模块，不访问网络、不能播放，用来调试界面。
+在线站源模块放在 `ctrol/ModuleBase` 仓库的 `GuoApp/` 目录（索引 `GuoApp/index.json`，源码 `GuoApp/source/<id>/`）；本仓库的 `modules/source/<id>/` 与 `modules/index.json` 用于内置模块和示例模块。调试时把模块文件夹放进数据目录的 `modules` 下（见[站源模块](#站源模块)）；`modules/source/jsexample` 与 `native/module_example/jsexample` 是只返回假数据的示例模块，不访问网络、不能播放，用来调试界面。
 
 Flutter 运行前必须先编译对应平台 / 架构的 Go 核心：
 
@@ -77,7 +77,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 | `lib/ui` | 界面：主题、导航壳、各页面、播放器、公共组件 |
 | `lib` | 逻辑层：FFI、站源目录、播放、下载、本地存储与用户 |
 | `native/core`、`native/bridge` | Go 运行时（缓存、下载、播放代理）及 C ABI |
-| `modules` | 本项目站源模块源码 `source/`、索引 `index.json`、打包产物 `packages/` 与索引发布脚本 `build_index.py` |
+| `modules` | 本项目内置模块源码 `source/`、索引 `index.json`、打包产物 `packages/` 与索引发布脚本 `build_index.py` |
 | `native/module_example` | 示例站源模块（假数据，不访问网络） |
 | `android`、`windows`、`ios`、`macos` | 平台工程与资源 |
 | `packages/media_kit_libs_windows_video` | 本地覆盖的 Windows 媒体依赖插件 |
@@ -91,7 +91,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 - 位置：数据目录下的 `modules/<模块标识>/`，应用启动时加载。Windows 的数据目录是 `%APPDATA%\<包名>`，便携版是程序旁的 `userdata`。
 - 文件：`manifest.json` 与 `main.js`，写法参照 `native/module_example/jsexample`。
 - 安装包：zip，`manifest.json` 和 `main.js` 放在根目录或唯一的一层文件夹里，其余文件忽略，整包不超过 8 MB。在「模块」页里从文件或地址安装，同一标识覆盖旧版本，标识或别名与其他站源重复时拒绝安装；安装和卸载不用重启。
-- 模块商店：读取本项目 `modules/index.json`（先 raw.githubusercontent.com/ctrol/MegaGuo，失败依次切换 jsDelivr 与 GitHub 代理镜像，再退回编进核心的 `native/core/module_data/index.json`），按索引里的 `repo`、`tag`、`path` 下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。把模块源码放到 `modules/source/<id>/` 后运行 `python3 modules/build_index.py` 生成索引与 `modules/packages/` 下的 zip；加 `--publish` 可用 `MODULE_UPDATE_URL`、`MODULE_PUBLISH_TOKEN` 与 `MODULE_SIGNING_KEY` 发布 Ed25519 签名的内置模块云更新包（公钥由 `MODULE_UPDATE_PUBLIC_KEY` 注入客户端），`python3 modules/build_index.py --keygen` 生成密钥对。
+- 模块商店：读取 `ctrol/ModuleBase` 仓库的 `GuoApp/index.json`（先 raw.githubusercontent.com/ctrol/ModuleBase，失败依次切换 jsDelivr 与 GitHub 代理镜像，再退回编进核心的 `native/core/module_data/index.json`），按索引里的 `repo`、`tag`、`path` 下载 `manifest.json` 与 `main.js` 并核对 sha256，再走同样的安装确认。索引支持同模块并存不同 `api` 条目，客户端按自身支持的最高 `api` 槽位择优读取。本仓库的内置模块源码放到 `modules/source/<id>/` 后运行 `python3 modules/build_index.py` 生成内置索引与 `modules/packages/` 下的 zip；加 `--publish` 可用 `MODULE_UPDATE_URL`、`MODULE_PUBLISH_TOKEN` 与 `MODULE_SIGNING_KEY` 发布 Ed25519 签名的内置模块云更新包（公钥由 `MODULE_UPDATE_PUBLIC_KEY` 注入客户端），`python3 modules/build_index.py --keygen` 生成密钥对。
 - 内置模块：`build_native.py` / `build_ios.py` 把 `--bundle <模块目录>`（可多次指定）和环境变量 `BUNDLED_MODULES`（逗号分隔）里的模块复制到 `native/core/bundled/`（相对路径以仓库根目录为准），由 Go 以 `go:embed` 打进核心；该目录除 `.gitkeep` 外不入库，每次出包前清空重建。应用启动时，未安装或内置版本更高的内置模块写入数据目录的 `modules/`，用户卸载过的不再自动安装（记在 `modules/.bundled-removed.json`），模块商店在「内置」里照常列出，从安装包内的副本安装，索引读不到时也能装；索引里也有同一模块时，「在线仓库」另列一项，从索引下载，已安装模块按两者中较高的版本提示更新。未显式指定 `--bundle` 与 `BUNDLED_MODULES` 时，`scripts/app_build.py` 自动把 `modules/source/` 下的全部模块内置进核心。
 - 内置模块云更新：应用启动后在后台静默检查内置模块的云更新（`native/core/module_cloud_update.go`，不受「启动时检查更新」开关影响，用户主动卸载的不装回）。检查或下载失败后分别等待 30 秒、2 分钟、10 分钟重试，校验失败不连续重试。距离上次检查满 6 小时后回到前台会复查，重新安装内置站源时立即复查。管理员可通过模块「已安装」页的刷新按钮同时检查内置云更新与在线仓库，在线模块仍需确认安装。地址在编译期由环境变量 `MODULE_UPDATE_URL`（逗号分隔，未设时回退 `UPDATE_SERVER_URL`，即先走日本 VPS 反代再切 Cloudflare Worker）和签名公钥 `MODULE_UPDATE_PUBLIC_KEY`（Base64 编码的 32 字节 Ed25519 公钥）经 `scripts/app_build.py` 注入 Go。客户端请求 `GET /v1/modules/<id>/latest.json`（带请求头 `X-App-Client: megaguo`）按支持的 `api` 槽位从高到低匹配，远端版本更高时下载 zip 并核对 SHA-256、Ed25519 签名与包内 `api` 槽位一致性，校验通过后原子热替换并保留模块状态。Worker（`worker/`）提供同构的 `GET` 分发与带 `Authorization: Bearer <MODULE_PUBLISH_TOKEN>` 的 `PUT` 上传接口，包体存于 D1 表 `module_packages`。
 - 清单：`id`（小写字母、数字、`_`、`-`，最长 32 个字符，须与文件夹同名）、`name`、`version`、`description`、`runtime`（只支持 `js`）、`api`（支持 `1` 或 `2`）、`adult`（必填，是否限制级内容，`true` 或 `false`）、`hosts`（允许请求的静态域名，`*.example.com` 匹配子域名）、`dynamicHosts`（可选，需 `api: 2`，支持 `discovered` 导航页背书模式与 `script` 脚本注册模式：`mode`、`sources`（`discovered` 必填，支持域名、`*.suffix` 或精确 `https://` URL 前缀，且须已被 `hosts` 覆盖）、`max`（默认 `4`，上限 `8`）、`httpsOnly`（默认 `true`）、`includeSubdomains`（默认 `false`））、`capabilities`（可选能力，见下表）、`rankings`（榜单列表，每项 `id`、`name`、`description`）、`searchCategories`（可选搜索分类列表，需声明 `search` 能力，每项 `id`、`name`）。`mediaAuthPaths`（声明 `mediaAuth` 时必填，见下表）。其余可选字段对应站源描述：`allowEmptyCatalog`、`group`、`groupName`、`entryName`、`skipVipPrompt`、`aliases`、`hostSuffixes`、`baseUrl`、`noHostRotation`、`keepDetailEpisodes`、`continuousFeed`、`browserFingerprint`。

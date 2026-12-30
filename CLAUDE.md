@@ -15,4 +15,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 站源
 
-站源是运行时加载的 JS 模块，统一放在本项目 `modules/source/<id>/`，索引为 `modules/index.json`；用 `python3 modules/build_index.py` 重新生成索引与 zip，`--publish` 发布到本项目模块更新服务。
+站源是运行时加载的 JS 模块。在线站源统一放在 `ctrol/ModuleBase` 仓库的 `GuoApp/source/<id>/`，索引为 `GuoApp/index.json`，修改后在该仓库的 `GuoApp/` 下运行 `python3 build_index.py` 重新生成；本项目 `modules/source/<id>/` 放内置模块，用 `python3 modules/build_index.py` 重新生成索引与 zip，`--publish` 发布到本项目模块更新服务。

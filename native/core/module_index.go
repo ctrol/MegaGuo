@@ -27,14 +27,14 @@ var embeddedModuleIndexFS embed.FS
 
 var (
 	moduleIndexAddresses = []string{
-		"https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
-		"https://cdn.jsdelivr.net/gh/ctrol/MegaGuo@main/modules/index.json",
-		"https://fastly.jsdelivr.net/gh/ctrol/MegaGuo@main/modules/index.json",
-		"https://testingcf.jsdelivr.net/gh/ctrol/MegaGuo@main/modules/index.json",
-		"https://gh-proxy.org/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
-		"https://gh-proxy.com/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
-		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
-		"https://ghfast.top/https://raw.githubusercontent.com/ctrol/MegaGuo/main/modules/index.json",
+		"https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
+		"https://cdn.jsdelivr.net/gh/ctrol/ModuleBase@main/GuoApp/index.json",
+		"https://fastly.jsdelivr.net/gh/ctrol/ModuleBase@main/GuoApp/index.json",
+		"https://testingcf.jsdelivr.net/gh/ctrol/ModuleBase@main/GuoApp/index.json",
+		"https://gh-proxy.org/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
+		"https://gh-proxy.com/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
+		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
+		"https://ghfast.top/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
 	}
 	moduleFileAddresses = []string{
 		"https://raw.githubusercontent.com/%s/%s/%s",
