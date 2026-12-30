@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 使用已验证可分配到 runner 的 macos-latest，单 job 串行
-        runner: [macos-latest]
+        # Intel macOS runner 队列更空闲，交叉编译 arm64 iOS IPA 完全兼容
+        runner: [macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
