@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 与 build.yml 的 ios job 一致，使用当前可分配的 macos-latest
-        runner: [macos-latest]
+        # 串行使用 macos-14 标签，避开拥堵的 macos-latest / macos-15 队列
+        runner: [macos-14]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
