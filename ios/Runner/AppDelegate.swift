@@ -3,6 +3,7 @@ import UIKit
 import DuanjuCore
 import CFNetwork
 import AVFoundation
+import AVKit
 import MediaPlayer
 
 @main
@@ -10,6 +11,7 @@ import MediaPlayer
   private var originalBrightness: CGFloat?
   private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
   private var mediaControls: MediaControls?
+  private var airPlay: AirPlayController?
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -35,6 +37,9 @@ import MediaPlayer
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MediaControls") {
       mediaControls = MediaControls(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AirPlay") {
+      airPlay = AirPlayController(messenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())
@@ -220,5 +225,240 @@ final class MediaControls {
     resumeAfterInterruption = false
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = nil
+  }
+}
+
+
+/// iOS AirPlay 通道：用 AVPlayer 播放当前视频，并调用系统 AVRoutePickerView 选择电视或 AirPlay 设备。
+/// mpv 自绘画面无法被系统 AirPlay 接管，投屏期间由 AVPlayer 独立播放局域网串流地址。
+final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
+  private let channel: FlutterMethodChannel
+  private var player: AVPlayer?
+  private var playerLayer: AVPlayerLayer?
+  private var itemStatus: NSKeyValueObservation?
+  private var externalStatus: NSKeyValueObservation?
+  private var playerStatus: NSKeyValueObservation?
+  private var routeObserver: NSObjectProtocol?
+  private var overlay: UIView?
+  private var playbackFailed = false
+  private var lastState: [String: Any] = [:]
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "duanju/airplay", binaryMessenger: messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(nil)
+        return
+      }
+      let args = call.arguments as? [String: Any] ?? [:]
+      switch call.method {
+      case "status":
+        result(self.snapshot())
+      case "play":
+        result(self.play(args))
+      case "pause":
+        self.player?.pause()
+        self.notify()
+        result(nil)
+      case "resume":
+        self.player?.setRate(Float(args["rate"] as? Double ?? 1))
+        self.notify()
+        result(nil)
+      case "seek":
+        self.seek(args)
+        result(nil)
+      case "setRate":
+        self.player?.setRate(Float(args["rate"] as? Double ?? 1))
+        result(nil)
+      case "stop":
+        self.stop()
+        result(nil)
+      case "showRoutePicker":
+        self.showRoutePicker()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    routeObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.routeChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in self?.notify() }
+  }
+
+  deinit {
+    if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+    stop()
+  }
+
+  private var keyWindow: UIWindow? {
+    UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }
+  }
+
+  private func ensurePlayer() {
+    guard player == nil else { return }
+    let session = AVAudioSession.sharedInstance()
+    try? session.setCategory(.playback, mode: .moviePlayback)
+    try? session.setActive(true)
+    let p = AVPlayer()
+    p.allowsExternalPlayback = true
+    p.usesExternalPlaybackWhileExternalScreenIsActive = true
+    let layer = AVPlayerLayer(player: p)
+    layer.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    layer.opacity = 0
+    keyWindow?.layer.addSublayer(layer)
+    externalStatus = p.observe(\.externalPlaybackActive, options: [.initial, .new]) { [weak self] _, _ in
+      self?.notify()
+    }
+    playerStatus = p.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+      self?.notify()
+    }
+    player = p
+    playerLayer = layer
+  }
+
+  private func play(_ args: [String: Any]) -> Bool {
+    guard let urlString = args["url"] as? String, let url = URL(string: urlString) else {
+      return false
+    }
+    ensurePlayer()
+    guard let p = player else { return false }
+    itemStatus?.invalidate()
+    playbackFailed = false
+    let item = AVPlayerItem(url: url)
+    itemStatus = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+      guard let self else { return }
+      if observed.status == .failed {
+        self.playbackFailed = true
+        self.notify()
+      }
+    }
+    p.replaceCurrentItem(with: item)
+    let rate = Float(args["rate"] as? Double ?? 1)
+    let position = args["position"] as? Double ?? 0
+    if position > 0 {
+      p.seek(
+        to: CMTime(seconds: position, preferredTimescale: 1000),
+        toleranceBefore: .zero,
+        toleranceAfter: .zero
+      ) { [weak p] _ in p?.setRate(rate) }
+    } else {
+      p.setRate(rate)
+    }
+    notify()
+    return true
+  }
+
+  private func seek(_ args: [String: Any]) {
+    guard let p = player, let item = p.currentItem else { return }
+    let duration = item.duration.isValid && item.duration.isNumeric ? CMTimeGetSeconds(item.duration) : 0
+    let current = CMTimeGetSeconds(p.currentTime())
+    let target = args["position"] as? Double ?? (current + (args["delta"] as? Double ?? 0))
+    let clamped = min(max(target, 0), duration > 0 ? duration : target)
+    p.seek(
+      to: CMTime(seconds: clamped, preferredTimescale: 1000),
+      toleranceBefore: .zero,
+      toleranceAfter: .zero
+    ) { [weak self] _ in self?.notify() }
+  }
+
+  private func stop() {
+    itemStatus?.invalidate()
+    itemStatus = nil
+    externalStatus?.invalidate()
+    externalStatus = nil
+    playerStatus?.invalidate()
+    playerStatus = nil
+    player?.pause()
+    player?.replaceCurrentItem(with: nil)
+    playerLayer?.removeFromSuperlayer()
+    player = nil
+    playerLayer = nil
+    playbackFailed = false
+    dismissOverlay()
+    notify()
+  }
+
+  private func snapshot() -> [String: Any] {
+    let active = player?.externalPlaybackActive ?? false
+    let playing = player.map { $0.timeControlStatus == .playing } ?? false
+    let current = player?.currentTime()
+    let position = current.map { $0.isValid ? CMTimeGetSeconds($0) : 0 } ?? 0
+    let durationValue = player?.currentItem?.duration
+    let duration = durationValue.map { $0.isValid && $0.isNumeric ? CMTimeGetSeconds($0) : 0 } ?? 0
+    return [
+      "supported": true,
+      "active": active,
+      "playing": playing,
+      "position": position,
+      "duration": duration,
+      "failed": playbackFailed,
+    ]
+  }
+
+  private func notify() {
+    let state = snapshot()
+    guard state["active"] as? Bool != lastState["active"] as? Bool ||
+          state["playing"] as? Bool != lastState["playing"] as? Bool ||
+          state["failed"] as? Bool != lastState["failed"] as? Bool else { return }
+    lastState = state
+    channel.invokeMethod("airplayChanged", arguments: state)
+  }
+
+  private func showRoutePicker() {
+    guard let window = keyWindow else { return }
+    dismissOverlay()
+    let dim = UIView(frame: window.bounds)
+    dim.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+    let card = UIView(frame: CGRect(x: 0, y: 0, width: 280, height: 190))
+    card.backgroundColor = .secondarySystemBackground
+    card.layer.cornerRadius = 16
+    card.center = CGPoint(x: dim.bounds.midX, y: dim.bounds.midY)
+    let title = UILabel(frame: CGRect(x: 16, y: 16, width: 248, height: 28))
+    title.text = "选择 AirPlay 设备"
+    title.textAlignment = .center
+    title.font = .boldSystemFont(ofSize: 17)
+    card.addSubview(title)
+    let picker = AVRoutePickerView(frame: CGRect(x: 20, y: 56, width: 240, height: 48))
+    picker.tintColor = .systemRed
+    picker.activeTintColor = .systemRed
+    picker.delegate = self
+    card.addSubview(picker)
+    let hint = UILabel(frame: CGRect(x: 16, y: 108, width: 248, height: 36))
+    hint.text = "点击上方图标，选择电视或 AirPlay 设备"
+    hint.textAlignment = .center
+    hint.font = .systemFont(ofSize: 13)
+    hint.textColor = .secondaryLabel
+    hint.numberOfLines = 2
+    card.addSubview(hint)
+    let close = UIButton(type: .system)
+    close.frame = CGRect(x: 20, y: 148, width: 240, height: 32)
+    close.setTitle("取消", for: .normal)
+    close.addTarget(self, action: #selector(closePicker), for: .touchUpInside)
+    card.addSubview(close)
+    dim.addSubview(card)
+    window.addSubview(dim)
+    overlay = dim
+  }
+
+  @objc private func closePicker() {
+    dismissOverlay()
+  }
+
+  private func dismissOverlay() {
+    overlay?.removeFromSuperview()
+    overlay = nil
+  }
+
+  func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+      self?.dismissOverlay()
+      self?.notify()
+    }
   }
 }

@@ -436,6 +436,18 @@ func (engine *nativeEngine) castRelease() {
 }
 
 func (engine *nativeEngine) nativeCast(ctx context.Context, input nativeInput) (any, error) {
+	if input.Command == "airplayOrigin" {
+		stream, err := engine.streamServer()
+		if err != nil {
+			return nil, err
+		}
+		// 用 UDP 路由探测本机局域网地址，AirPlay 接收端需要能直接访问该串流服务
+		origin, err := stream.lanOrigin("8.8.8.8:80")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"origin": origin}, nil
+	}
 	if input.Command == "discover" {
 		return map[string]any{"items": engine.castDiscover(ctx)}, nil
 	}

@@ -1595,4 +1595,13 @@ const englishTexts = <String, String>{
   '没有符合当前筛选的种子': 'No torrents match the current filters',
   '做种 {0}': 'Seeders {0}',
   '下载 {0}': 'Leechers {0}',
+  'AirPlay 投屏': 'AirPlay',
+  '选择 AirPlay 设备': 'Choose an AirPlay device',
+  '停止投屏': 'Stop casting',
+  '正在连接 AirPlay…': 'Connecting to AirPlay…',
+  '正在 AirPlay 播放': 'Playing via AirPlay',
+  'AirPlay 播放失败，请确认手机与电视处于同一 Wi-Fi': 'AirPlay playback failed. Make sure your iPhone and TV are on the same Wi-Fi.',
+  '请在系统菜单中选择 AirPlay 设备': 'Choose an AirPlay device in the system menu',
+  '快退 10 秒': 'Back 10 seconds',
+  '快进 10 秒': 'Forward 10 seconds',
 };

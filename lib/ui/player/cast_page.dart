@@ -5,19 +5,38 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../core_bridge.dart';
+import '../../ios_airplay.dart';
 import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
+import 'airplay_page.dart';
 import 'playback_sheets.dart';
 import 'player_surface.dart' show formatClock;
 
-bool get castSupported => !Platform.isIOS;
+bool get castSupported => true;
 
 Future<void> startCast(BuildContext context, PlaybackSession session) async {
   session.pause();
   final navigator = Navigator.of(context);
+  if (IOSAirPlay.supported) {
+    final result = await navigator.push<(int, double)>(
+      MaterialPageRoute(
+        builder: (_) => AirPlayPage(
+          session: session,
+          initialPosition: session.currentPosition,
+        ),
+      ),
+    );
+    if (result == null || !navigator.mounted) return;
+    final (index, position) = result;
+    if (index != session.index ||
+        (position - session.currentPosition).abs() > 2) {
+      unawaited(session.play(index, position: position, playWhenReady: false));
+    }
+    return;
+  }
   CastDevice? picked;
   await showPlayerSheet(
     context,

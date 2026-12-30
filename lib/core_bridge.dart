@@ -250,6 +250,7 @@ abstract class AppRepository {
   }) async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<CastStatus> castStatus() async => throw AppFailure(tr('当前环境不支持投屏'));
   Future<void> castControl(String command, {double position = 0}) async {}
+  Future<String> airplayOrigin() async => '';
   Future<void> cancelDanmaku() async {}
   Future<DanmakuPage> danmaku(
     PlaybackPlan plan, {
@@ -574,6 +575,12 @@ class NativeRepository extends AppRepository {
       'command': command,
       'startMs': (position * 1000).round(),
     });
+  }
+
+  @override
+  Future<String> airplayOrigin() async {
+    final result = await _call({'action': 'cast', 'command': 'airplayOrigin'});
+    return result['origin'] as String? ?? '';
   }
 
   @override

@@ -639,6 +639,7 @@ class PlaybackSession extends ChangeNotifier {
   int get sleepMinutes => _sleepMinutes;
   bool get sleepAtEpisodeEnd => _sleepAtEpisodeEnd;
   int get quality => _quality;
+  PlaybackPlan? get currentPlan => _plan;
   bool get local => _plan?.local == true;
   List<int> get qualities => _plan?.qualities ?? const [];
   bool get danmakuSupported =>
