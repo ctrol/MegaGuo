@@ -38,6 +38,7 @@ class _AirPlayPageState extends State<AirPlayPage> {
   double _duration = 0;
   double? _drag;
   String? _error;
+  int _ticks = 0;
 
   PlaybackSession get _session => widget.session;
 
@@ -60,14 +61,20 @@ class _AirPlayPageState extends State<AirPlayPage> {
 
   void _onNativeState(Map<String, dynamic> state) {
     if (!mounted || _leaving) return;
+    final ready = state['ready'] == true;
     setState(() {
       _active = state['active'] == true;
       _playing = state['playing'] == true;
       _failed = state['failed'] == true;
+      // AVPlayer 未就绪时 currentTime 会返回 0，不能覆盖进入投屏前的进度
       final position = state['position'];
-      if (position is num) _position = position.toDouble();
+      if (ready && position is num && position > 0) {
+        _position = position.toDouble();
+      }
       final duration = state['duration'];
-      if (duration is num && duration > 0) _duration = duration.toDouble();
+      if (ready && duration is num && duration > 0) {
+        _duration = duration.toDouble();
+      }
     });
     _syncMedia();
   }
@@ -77,10 +84,33 @@ class _AirPlayPageState extends State<AirPlayPage> {
     final state = await IOSAirPlay.instance.status();
     if (!mounted || _leaving) return;
     _onNativeState(state);
+    if (_active && ++_ticks % 5 == 0) _save();
     if (_duration > 0 && _position >= _duration - 1 && _playing) {
       await IOSAirPlay.instance.pause();
       _onNativeState(await IOSAirPlay.instance.status());
+      _save();
     }
+  }
+
+  void _save({double? position}) {
+    final current = position ?? _position;
+    if (current < .1) return;
+    unawaited(
+      _session.store
+          .saveWatch(
+            WatchEntry(
+              drama: _session.repository.catalogUpdates.current(
+                _session.detail.drama,
+              ),
+              episode: _session.episode.number,
+              position: current,
+              duration: _duration,
+              updatedAt: DateTime.now(),
+            ),
+            quiet: true,
+          )
+          .catchError((Object _) {}),
+    );
   }
 
   Future<String> _airplayUrl(PlaybackPlan plan) async {
@@ -117,7 +147,7 @@ class _AirPlayPageState extends State<AirPlayPage> {
     }
     final ok = await IOSAirPlay.instance.play(
       url,
-      position: _position,
+      position: widget.initialPosition,
       rate: _session.speed,
     );
     if (!mounted || _leaving) return;
@@ -177,8 +207,16 @@ class _AirPlayPageState extends State<AirPlayPage> {
     if (_leaving) return;
     setState(() => _leaving = true);
     _timer?.cancel();
+    final status = await IOSAirPlay.instance.status();
+    final nativePosition = status['ready'] == true && status['position'] is num
+        ? (status['position'] as num).toDouble()
+        : 0.0;
+    final position = nativePosition > 0
+        ? nativePosition
+        : (_position > 0 ? _position : widget.initialPosition);
+    _save(position: position);
     await IOSAirPlay.instance.stop();
-    if (mounted) Navigator.of(context).pop((_session.index, _position));
+    if (mounted) Navigator.of(context).pop((_session.index, position));
   }
 
   @override

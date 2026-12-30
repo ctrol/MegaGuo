@@ -438,6 +438,7 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
       "supported": true,
       "active": active,
       "playing": playing,
+      "ready": player?.currentItem?.status == .readyToPlay,
       "position": position,
       "duration": duration,
       "failed": playbackFailed,
@@ -448,6 +449,7 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     let state = snapshot()
     guard state["active"] as? Bool != lastState["active"] as? Bool ||
           state["playing"] as? Bool != lastState["playing"] as? Bool ||
+          state["ready"] as? Bool != lastState["ready"] as? Bool ||
           state["failed"] as? Bool != lastState["failed"] as? Bool else { return }
     lastState = state
     channel.invokeMethod("airplayChanged", arguments: state)
