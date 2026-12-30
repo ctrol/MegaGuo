@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 使用自托管 xcode-27 runner，串行构建避免排队浪费
-        runner: [xcode-27]
+        # 与 build.yml 的 ios job 一致，使用当前可分配的 macos-latest
+        runner: [macos-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:

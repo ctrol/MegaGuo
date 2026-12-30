@@ -30,7 +30,9 @@ import MediaPlayer
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    BtTorrentBridge.shared.install(messenger: engineBridge.pluginRegistry.messenger())
+    if let engine = engineBridge.pluginRegistry as? FlutterEngine {
+      BtTorrentBridge.shared.install(messenger: engine.binaryMessenger)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NetworkChanges") {
       registrar.publish(NetworkChanges(messenger: registrar.messenger()))
     }
