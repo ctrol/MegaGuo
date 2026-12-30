@@ -175,6 +175,10 @@ type nativeEngine struct {
 	defaultDownloads      string
 	mu                    sync.Mutex
 	installIDMu           sync.Mutex
+	indexCacheMu          sync.Mutex
+	indexCacheEntries     []moduleIndexEntry
+	indexCacheMirror      int
+	indexCacheAt          time.Time
 	catalogs              map[string][]LibraryDrama
 	sharedCatalogs        map[string]bool
 	catalogIndex          map[string]map[string]int

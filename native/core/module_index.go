@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +22,8 @@ const (
 	moduleIndexFormat  = 1
 	moduleIndexBytes   = 1 << 20
 	moduleFetchTimeout = 10 * time.Second
+	moduleIndexCache   = 7 * 24 * time.Hour
+	moduleIndexFile    = "module-index-cache.json"
 )
 
 //go:embed all:module_data
@@ -71,6 +75,59 @@ func (entry moduleIndexEntry) usable() bool {
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) &&
 		(entry.Path == "" || moduleIndexPath.MatchString(entry.Path) && !strings.Contains(entry.Path, "..")) &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
+}
+
+type moduleIndexCacheFile struct {
+	At      time.Time          `json:"at"`
+	Mirror  int                `json:"mirror"`
+	Entries []moduleIndexEntry `json:"entries"`
+}
+
+func (engine *nativeEngine) rememberModuleIndex(entries []moduleIndexEntry, mirror int) {
+	engine.indexCacheMu.Lock()
+	defer engine.indexCacheMu.Unlock()
+	now := time.Now()
+	engine.indexCacheEntries = append([]moduleIndexEntry(nil), entries...)
+	engine.indexCacheMirror = mirror
+	engine.indexCacheAt = now
+	if engine.cacheDirectory == "" {
+		return
+	}
+	raw, err := json.Marshal(moduleIndexCacheFile{At: now, Mirror: mirror, Entries: entries})
+	if err != nil {
+		return
+	}
+	path := filepath.Join(engine.cacheDirectory, moduleIndexFile)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return
+	}
+}
+
+// 安装或更新模块时复用最近一次成功获取的索引，避免因为索引站点暂时不可达而误报模块缺失
+func (engine *nativeEngine) cachedModuleIndex() ([]moduleIndexEntry, int, bool) {
+	engine.indexCacheMu.Lock()
+	entries, mirror, at := engine.indexCacheEntries, engine.indexCacheMirror, engine.indexCacheAt
+	engine.indexCacheMu.Unlock()
+	if len(entries) > 0 && time.Since(at) < moduleIndexCache {
+		return entries, mirror, true
+	}
+	if engine.cacheDirectory == "" {
+		return nil, 0, false
+	}
+	raw, err := os.ReadFile(filepath.Join(engine.cacheDirectory, moduleIndexFile))
+	if err != nil {
+		return nil, 0, false
+	}
+	var cached moduleIndexCacheFile
+	if err := json.Unmarshal(raw, &cached); err != nil || len(cached.Entries) == 0 || time.Since(cached.At) >= moduleIndexCache {
+		return nil, 0, false
+	}
+	engine.indexCacheMu.Lock()
+	engine.indexCacheEntries = cached.Entries
+	engine.indexCacheMirror = cached.Mirror
+	engine.indexCacheAt = cached.At
+	engine.indexCacheMu.Unlock()
+	return cached.Entries, cached.Mirror, true
 }
 
 func localModuleIndex() ([]moduleIndexEntry, error) {
@@ -202,9 +259,13 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 }
 
 func (engine *nativeEngine) moduleStore(ctx context.Context) (map[string]any, error) {
-	entries, _, err := engine.moduleIndex(ctx)
+	entries, mirror, err := engine.moduleIndex(ctx)
 	bundled := bundledIndexEntries()
-	if err != nil {
+	if err == nil {
+		engine.rememberModuleIndex(entries, mirror)
+	} else if cached, _, ok := engine.cachedModuleIndex(); ok {
+		entries = cached
+	} else {
 		local, localErr := localModuleIndex()
 		if localErr == nil {
 			bundledIDs := map[string]bool{}
@@ -235,11 +296,15 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 		}
 		return zipModuleFiles(modules[id].raw, modules[id].code)
 	}
-	entries, mirror, err := engine.moduleIndex(ctx)
-	if err != nil {
+	entries, mirror, indexErr := engine.moduleIndex(ctx)
+	if indexErr == nil {
+		engine.rememberModuleIndex(entries, mirror)
+	} else if cached, cachedMirror, ok := engine.cachedModuleIndex(); ok {
+		entries, mirror = cached, cachedMirror
+	} else {
 		local, localErr := localModuleIndex()
 		if localErr != nil {
-			return nil, err
+			return nil, indexErr
 		}
 		entries, mirror = local, 0
 	}
@@ -256,6 +321,9 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 			return nil, err
 		}
 		return zipModuleFiles(manifest, code)
+	}
+	if indexErr != nil {
+		return nil, fmt.Errorf("暂时无法连接模块仓库，请检查网络后重试（%s）", indexErr.Error())
 	}
 	return nil, fmt.Errorf("模块索引里没有 %s", id)
 }
