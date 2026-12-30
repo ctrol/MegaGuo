@@ -35,8 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 换用新一代 macOS 26 镜像（Intel + arm64 两条队列并行竞争，谁先拿到机器谁出包）
-        runner: [macos-26-intel, macos-26]
+        # macos-26-intel 已能稳定分配运行器；arm64 队列持续排队，不再并行等待
+        runner: [macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:

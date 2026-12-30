@@ -262,14 +262,14 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
         self.notify()
         result(nil)
       case "resume":
-        self.player?.setRate(Float(args["rate"] as? Double ?? 1))
+        self.player?.setRate(Float(args["rate"] as? Double ?? 1), time: .invalid, atHostTime: .invalid)
         self.notify()
         result(nil)
       case "seek":
         self.seek(args)
         result(nil)
       case "setRate":
-        self.player?.setRate(Float(args["rate"] as? Double ?? 1))
+        self.player?.setRate(Float(args["rate"] as? Double ?? 1), time: .invalid, atHostTime: .invalid)
         result(nil)
       case "stop":
         self.stop()
@@ -345,10 +345,10 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
       let target = CMTime(seconds: position, preferredTimescale: 1000)
       Task { @MainActor [weak p] in
         await p?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        p?.setRate(rate)
+        p?.setRate(rate, time: .invalid, atHostTime: .invalid)
       }
     } else {
-      p.setRate(rate)
+      p.setRate(rate, time: .invalid, atHostTime: .invalid)
     }
     notify()
     return true
