@@ -1596,6 +1596,7 @@ const englishTexts = <String, String>{
   '做种 {0}': 'Seeders {0}',
   '下载 {0}': 'Leechers {0}',
   'AirPlay 投屏': 'AirPlay',
+  '无法启动 AirPlay 播放': 'Could not start AirPlay playback',
   '选择 AirPlay 设备': 'Choose an AirPlay device',
   '停止投屏': 'Stop casting',
   '正在连接 AirPlay…': 'Connecting to AirPlay…',
