@@ -74,6 +74,30 @@ void main() {
     },
   );
 
+  test('generic module detail categories do not pollute catalog tabs', () async {
+    final data = _CatalogReads();
+    final catalog = SourceCatalog(data, SourceSite.byId('hongguo'));
+    final loading = catalog.loadCategories();
+    final feed = catalog.cached(CatalogCategory.all);
+    data.requests.single.complete(
+      CatalogPage([
+        drama('a', category: '资源'),
+        drama('b', category: '影视'),
+        drama('c', category: '剧集'),
+      ]),
+    );
+    await loading;
+    await feed;
+    final names = catalog.categories.map((item) => item.name).toList();
+    expect(names, contains('剧集'));
+    expect(names, isNot(contains('资源')));
+    expect(names, isNot(contains('影视')));
+    expect(
+      drama('a', category: '资源').merge(drama('a', category: '剧集')).category,
+      '剧集',
+    );
+  });
+
   test('failed shared read releases the next attempt', () async {
     final data = _CatalogReads();
     final catalog = SourceCatalog(data, SourceSite.byId('hongguo'));

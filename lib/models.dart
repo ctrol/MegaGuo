@@ -6,6 +6,21 @@ import 'app_language.dart';
 
 const hongguoSourceId = 'hongguo';
 
+/// 模块在详情里常给出「资源」「影视」这类泛化分类，不应污染目录分类栏。
+const genericDramaCategories = {
+  '短剧',
+  '真人剧',
+  '漫剧',
+  'AI剧',
+  'AI 剧',
+  'AI短剧',
+  'AI 短剧',
+  'AI漫剧',
+  'AI 漫剧',
+  '资源',
+  '影视',
+};
+
 final _sourceIdPattern = RegExp(r'^[a-z0-9_-]{1,64}$');
 
 bool validSourceId(String id) => _sourceIdPattern.hasMatch(id);
@@ -274,17 +289,7 @@ class Drama {
 
   Drama merge(Drama fresh) {
     if (id != fresh.id) return fresh;
-    const genericCategories = {
-      '短剧',
-      '真人剧',
-      '漫剧',
-      'AI剧',
-      'AI 剧',
-      'AI短剧',
-      'AI 短剧',
-      'AI漫剧',
-      'AI 漫剧',
-    };
+    const genericCategories = genericDramaCategories;
     return Drama(
       id: id,
       source: fresh.source.isEmpty ? source : fresh.source,

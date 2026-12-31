@@ -251,14 +251,30 @@ final class BrowserSession {
       }
       final body = result['body'] is String ? result['body'] as String : '';
       if (status == 403 || status == 429) {
-        String text = '';
-        try {
-          text = utf8.decode(base64Decode(body), allowMalformed: true);
-        } catch (_) {}
-        if (text.toLowerCase().contains('just a moment') ||
-            text.contains('请稍候')) {
-          detach();
-          _notify(tr('{0} 验证已过期，请重新完成浏览器验证', [_label]));
+        final accept = headers.entries
+            .firstWhere(
+              (entry) => entry.key.toLowerCase() == 'accept',
+              orElse: () => const MapEntry('', ''),
+            )
+            .value
+            .toLowerCase();
+        // 单张图片被拒不代表整个浏览器会话失效，避免级联让后续目录请求退回普通 HTTP。
+        if (!accept.contains('image/')) {
+          String text = '';
+          try {
+            text = utf8.decode(base64Decode(body), allowMalformed: true);
+          } catch (_) {}
+          final mitigated = responseHeaders.entries.any(
+            (entry) =>
+                entry.key.toLowerCase() == 'cf-mitigated' &&
+                entry.value.any((value) => value.toLowerCase().contains('challenge')),
+          );
+          if (mitigated ||
+              text.toLowerCase().contains('just a moment') ||
+              text.contains('请稍候')) {
+            detach();
+            _notify(tr('{0} 验证已过期，请重新完成浏览器验证', [_label]));
+          }
         }
       }
       await _native.browserFetchComplete(id, {

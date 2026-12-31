@@ -30,11 +30,12 @@ type browserChannelJob struct {
 }
 
 type browserChannelRequest struct {
-	ID      string            `json:"id"`
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
-	Body    string            `json:"body"`
+	ID       string            `json:"id"`
+	Method   string            `json:"method"`
+	URL      string            `json:"url"`
+	Headers  map[string]string `json:"headers"`
+	Body     string            `json:"body"`
+	Document bool              `json:"document"`
 }
 
 type browserChannelResult struct {
@@ -145,6 +146,27 @@ func isBrowserChallengeResponse(status int, header map[string][]string, body []b
 	return strings.Contains(preview, "just a moment") || strings.Contains(preview, "请稍候")
 }
 
+// handleChallenge 只在页面文档请求被 Cloudflare 挑战时停用整个浏览器会话。
+// 单张封面或静态资源的 403 仅标记需要重新验证，避免级联导致后续目录请求退回普通 HTTP 并触发 403 限流。
+func (channel *browserChannel) handleChallenge(document bool, status int, header map[string][]string, bodyB64, errText string) {
+	if !strings.Contains(strings.ToLower(errText), "challenge") && status != 403 && status != 429 {
+		return
+	}
+	body, _ := base64.StdEncoding.DecodeString(bodyB64)
+	if !isBrowserChallengeResponse(status, header, body) {
+		return
+	}
+	channel.needsVerify.Store(true)
+	if document {
+		channel.setActive(false)
+	}
+}
+
+func isBrowserDocumentRequest(input HTTPRequest) bool {
+	accept := strings.ToLower(input.Header["Accept"])
+	return accept == "" || strings.Contains(accept, "text/html")
+}
+
 func (channel *browserChannel) status() browserChannelStatus {
 	channel.mu.Lock()
 	defer channel.mu.Unlock()
@@ -194,13 +216,8 @@ func (channel *browserChannel) complete(id string, result browserChannelResult) 
 	}
 	delete(channel.pending, id)
 	channel.mu.Unlock()
-	if strings.Contains(strings.ToLower(result.Error), "challenge") || result.Status == 403 {
-		body, _ := base64.StdEncoding.DecodeString(result.Body)
-		if isBrowserChallengeResponse(result.Status, result.Headers, body) {
-			channel.needsVerify.Store(true)
-			channel.setActive(false)
-		}
-	}
+	channel.handleChallenge(job.request.Document, result.Status, result.Headers, result.Body, result.Error)
+
 	select {
 	case job.done <- result:
 	default:
@@ -217,11 +234,12 @@ func (channel *browserChannel) roundTrip(ctx context.Context, input HTTPRequest)
 	id := fmt.Sprintf("bc-%d", channel.nextID)
 	job := &browserChannelJob{
 		request: browserChannelRequest{
-			ID:      id,
-			Method:  normalizeBrowserHTTPMethod(input.Method),
-			URL:     input.URL,
-			Headers: input.Header,
-			Body:    base64.StdEncoding.EncodeToString(input.Body),
+			ID:       id,
+			Method:   normalizeBrowserHTTPMethod(input.Method),
+			URL:      input.URL,
+			Headers:  input.Header,
+			Body:     base64.StdEncoding.EncodeToString(input.Body),
+			Document: isBrowserDocumentRequest(input),
 		},
 		done: make(chan browserChannelResult, 1),
 	}
@@ -261,10 +279,7 @@ func (channel *browserChannel) roundTrip(ctx context.Context, input HTTPRequest)
 			URL:       result.URL,
 			Oversized: oversized,
 		}
-		if isBrowserChallengeResponse(response.Status, response.Header, response.Body) {
-			channel.needsVerify.Store(true)
-			channel.setActive(false)
-		}
+		channel.handleChallenge(job.request.Document, result.Status, result.Headers, result.Body, result.Error)
 		return response, true, nil
 	case <-ctx.Done():
 		channel.mu.Lock()

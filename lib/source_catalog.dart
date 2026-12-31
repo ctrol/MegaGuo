@@ -93,7 +93,7 @@ class SourceCatalog {
         ? const <String>[]
         : ({
             for (final drama in _library.values) drama.category,
-          }.map(categoryName).where(names.add).toList()..sort());
+          }.map(categoryName).where((name) => !genericDramaCategories.contains(name) && names.add(name)).toList()..sort());
     return _categories = List.unmodifiable([
       CatalogCategory.all,
       ...remote,

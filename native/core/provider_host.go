@@ -186,7 +186,12 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		}
 		defer release()
 	}
-	if channel := d.browserChannel(); channel.shouldRoute(input.URL) {
+	if browserChannelURL(input.URL) {
+		channel := d.browserChannel()
+		if !channel.status().Active {
+			channel.needsVerify.Store(true)
+			return HTTPResponse{}, fmt.Errorf("%s HTTP 403：站点要求浏览器验证，请在「模块」中打开浏览器验证后重试", input.Label)
+		}
 		response, handled, err := channel.roundTrip(ctx, input)
 		if handled {
 			if err != nil {

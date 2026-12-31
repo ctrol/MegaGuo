@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -212,5 +213,85 @@ func TestCoverDownloadUsesBrowserChannel(t *testing.T) {
 		t.Fatalf("浏览器通道封面下载失败: %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待封面下载超时")
+	}
+}
+
+type countingRoundTripper struct {
+	calls atomic.Int32
+}
+
+func (rt *countingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	rt.calls.Add(1)
+	return &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{"Cf-Mitigated": []string{"challenge"}},
+		Body:       http.NoBody,
+	}, nil
+}
+
+func TestBrowserSessionSiteDoesNotFallbackToPlainHTTP(t *testing.T) {
+	rt := &countingRoundTripper{}
+	downloader := &Downloader{client: &http.Client{Transport: rt}}
+	channel := downloader.browserChannel()
+	channel.setActive(false)
+
+	_, err := downloader.Fetch(context.Background(), HTTPRequest{
+		Label: "SeedHub", Method: "GET", URL: "https://www.seedhub.cc/categories/1/movies/",
+	})
+	if err == nil || !strings.Contains(err.Error(), "浏览器验证") {
+		t.Fatalf("未验证时应提示浏览器验证，实际 %v", err)
+	}
+	if rt.calls.Load() != 0 {
+		t.Fatalf("未验证时不应退回普通 HTTP，实际发起 %d 次请求", rt.calls.Load())
+	}
+	if !channel.status().NeedsVerification {
+		t.Fatal("应标记需要浏览器验证")
+	}
+
+	cache := newNativeCoverCache(t.TempDir(), downloader)
+	if _, err := cache.download(context.Background(), "seedhub", "https://www.seedhub.cc/uploads/poster.jpg", "https://www.seedhub.cc/"); err == nil || !strings.Contains(err.Error(), "浏览器验证") {
+		t.Fatalf("封面未验证时应提示浏览器验证，实际 %v", err)
+	}
+	if rt.calls.Load() != 0 {
+		t.Fatalf("封面未验证时不应退回普通 HTTP，实际发起 %d 次请求", rt.calls.Load())
+	}
+}
+
+func TestBrowserChannelImageChallengeKeepsSession(t *testing.T) {
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	done := make(chan HTTPResponse, 1)
+	go func() {
+		resp, _, _ := channel.roundTrip(context.Background(), HTTPRequest{
+			Method: "GET", URL: "https://www.seedhub.cc/uploads/poster.jpg",
+			Header: map[string]string{"Accept": "image/webp,image/jpeg,*/*;q=0.5"},
+		})
+		done <- resp
+	}()
+	var requests []browserChannelRequest
+	deadline := time.Now().Add(2 * time.Second)
+	for len(requests) == 0 && time.Now().Before(deadline) {
+		requests = channel.pendingRequests()
+		if len(requests) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if len(requests) != 1 || requests[0].Document {
+		t.Fatalf("图片请求应标记为非文档请求，实际 %+v", requests)
+	}
+	challenge := "<html><title>Just a moment...</title></html>"
+	channel.complete(requests[0].ID, browserChannelResult{
+		Status:  403,
+		Headers: map[string][]string{"cf-mitigated": {"challenge"}},
+		Body:    base64.StdEncoding.EncodeToString([]byte(challenge)),
+	})
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待图片挑战响应超时")
+	}
+	status := channel.status()
+	if !status.Active || !status.NeedsVerification {
+		t.Fatalf("图片挑战不应停用整个会话: %+v", status)
 	}
 }

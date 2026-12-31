@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../browser_session.dart';
 import '../../drama_feed.dart';
 import '../../models.dart';
 import '../app_scope.dart';
@@ -575,10 +576,16 @@ class FeedFooter extends StatelessWidget {
                       const SizedBox(width: 8),
                       FocusRing(
                         child: TextButton(
-                          onPressed: feed.hasMore
-                              ? feed.loadMore
-                              : () => feed.reload(force: true),
-                          child: Text(tr('重试')),
+                          onPressed: BrowserSession.isVerificationError(feed.error)
+                              ? () => BrowserSession.instance.show()
+                              : feed.hasMore
+                                  ? feed.loadMore
+                                  : () => feed.reload(force: true),
+                          child: Text(
+                            BrowserSession.isVerificationError(feed.error)
+                                ? tr('打开浏览器验证')
+                                : tr('重试'),
+                          ),
                         ),
                       ),
                     ],

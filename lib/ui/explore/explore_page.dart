@@ -577,9 +577,12 @@ class ExplorePageState extends State<ExplorePage> {
                                         title: tr('暂时无法加载'),
                                         message: feed.error,
                                         icon: Icons.cloud_off_rounded,
-                                        action: tr('重试'),
-                                        onAction: () =>
-                                            feed.reload(force: true),
+                                        action: BrowserSession.isVerificationError(feed.error)
+                                            ? tr('打开浏览器验证')
+                                            : tr('重试'),
+                                        onAction: BrowserSession.isVerificationError(feed.error)
+                                            ? () => BrowserSession.instance.show()
+                                            : () => feed.reload(force: true),
                                       )
                                     : StatusView(
                                         key: const ValueKey('empty'),

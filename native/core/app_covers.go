@@ -728,8 +728,12 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
 	// 启用 browserSession 的站点（如 SeedHub）图片同样受 Cloudflare 保护，
 	// 复用 WebView 同源会话下载，避免普通 HTTP 客户端被 403 导致封面空白。
-	if cache.downloader != nil {
-		if channel := cache.downloader.browserChannel(); channel.shouldRoute(address) {
+	if cache.downloader != nil && browserChannelURL(address) {
+		channel := cache.downloader.browserChannel()
+		if !channel.status().Active {
+			return nil, errors.New("海报站点要求浏览器验证，请在「模块」中打开浏览器验证后重试")
+		}
+		if channel.shouldRoute(address) {
 			response, handled, err := channel.roundTrip(ctx, HTTPRequest{
 				Label:  "封面",
 				Method: http.MethodGet,
