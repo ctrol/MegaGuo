@@ -1,8 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -162,5 +164,53 @@ func TestBrowserChannelNormalizesMethod(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待空 method 请求超时")
+	}
+}
+
+func TestCoverDownloadUsesBrowserChannel(t *testing.T) {
+	downloader := &Downloader{client: http.DefaultClient}
+	channel := downloader.browserChannel()
+	channel.setActive(true)
+	cache := newNativeCoverCache(t.TempDir(), downloader)
+	png := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte{0x44, 0x55}, 40)...)
+	address := "https://www.seedhub.cc/uploads/poster.jpg"
+
+	done := make(chan []byte, 1)
+	failed := make(chan error, 1)
+	go func() {
+		data, err := cache.download(context.Background(), "seedhub", address, "https://www.seedhub.cc/")
+		if err != nil {
+			failed <- err
+			return
+		}
+		done <- data
+	}()
+
+	var requests []browserChannelRequest
+	deadline := time.Now().Add(2 * time.Second)
+	for len(requests) == 0 && time.Now().Before(deadline) {
+		requests = channel.pendingRequests()
+		if len(requests) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if len(requests) != 1 || requests[0].URL != address || requests[0].Method != "GET" {
+		t.Fatalf("封面请求应走浏览器通道，实际 %+v", requests)
+	}
+	channel.complete(requests[0].ID, browserChannelResult{
+		Status:  200,
+		Headers: map[string][]string{"Content-Type": {"image/jpeg"}},
+		Body:    base64.StdEncoding.EncodeToString(png),
+		URL:     address,
+	})
+	select {
+	case data := <-done:
+		if !bytes.Equal(data, png) {
+			t.Fatalf("浏览器通道封面数据不符合预期: len=%d", len(data))
+		}
+	case err := <-failed:
+		t.Fatalf("浏览器通道封面下载失败: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待封面下载超时")
 	}
 }

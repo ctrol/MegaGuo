@@ -726,6 +726,35 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 }
 
 func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
+	// 启用 browserSession 的站点（如 SeedHub）图片同样受 Cloudflare 保护，
+	// 复用 WebView 同源会话下载，避免普通 HTTP 客户端被 403 导致封面空白。
+	if cache.downloader != nil {
+		if channel := cache.downloader.browserChannel(); channel.shouldRoute(address) {
+			response, handled, err := channel.roundTrip(ctx, HTTPRequest{
+				Label:  "封面",
+				Method: http.MethodGet,
+				URL:    address,
+				Header: map[string]string{
+					"User-Agent": UserAgent,
+					"Referer":    referer,
+					"Accept":     "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5",
+				},
+				Limit: nativeCoverMaxBytes,
+			})
+			if handled {
+				if err != nil {
+					return nil, err
+				}
+				if response.Oversized {
+					return nil, errors.New("海报文件过大")
+				}
+				if response.Status != http.StatusOK {
+					return nil, fmt.Errorf("海报请求失败：HTTP %d", response.Status)
+				}
+				return cache.verifyCoverData(ctx, source, address, response.Body)
+			}
+		}
+	}
 	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -762,6 +791,10 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 	if err != nil {
 		return nil, err
 	}
+	return cache.verifyCoverData(ctx, source, address, data)
+}
+
+func (cache *nativeCoverCache) verifyCoverData(ctx context.Context, source, address string, data []byte) ([]byte, error) {
 	if nativeIsCoverImage(data) {
 		return data, nil
 	}
