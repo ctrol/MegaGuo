@@ -368,3 +368,21 @@ func TestCachedPathsPromotesLegacyHEICAndKeepsMigratedEntry(t *testing.T) {
 		t.Fatalf("concurrently migrated HEIC entry should not be dropped: exists=%v entry=%+v", exists, entry)
 	}
 }
+
+func TestBrowserRetryAfterParsesSeconds(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string][]string
+		want    time.Duration
+	}{
+		{"秒数", map[string][]string{"retry-after": {"3"}}, 3 * time.Second},
+		{"忽略非法值", map[string][]string{"Retry-After": {"soon"}}, 0},
+		{"无请求头", nil, 0},
+		{"忽略零值", map[string][]string{"Retry-After": {"0"}}, 0},
+	}
+	for _, tc := range cases {
+		if got := browserRetryAfter(tc.headers); got != tc.want {
+			t.Fatalf("%s: browserRetryAfter = %v，期望 %v", tc.name, got, tc.want)
+		}
+	}
+}

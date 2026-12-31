@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -725,6 +726,22 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 	}
 }
 
+// browserRetryAfter 解析站点返回的 Retry-After（秒），没有或非法时返回 0。
+func browserRetryAfter(headers map[string][]string) time.Duration {
+	for key, values := range headers {
+		if !strings.EqualFold(key, "Retry-After") {
+			continue
+		}
+		for _, value := range values {
+			seconds, err := strconv.Atoi(strings.TrimSpace(value))
+			if err == nil && seconds > 0 {
+				return time.Duration(seconds) * time.Second
+			}
+		}
+	}
+	return 0
+}
+
 func (cache *nativeCoverCache) download(ctx context.Context, source, address, referer string) ([]byte, error) {
 	// 启用 browserSession 的站点（如 SeedHub）图片同样受 Cloudflare 保护，
 	// 复用 WebView 同源会话下载，避免普通 HTTP 客户端被 403 导致封面空白。
@@ -748,22 +765,39 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 				// 不把 WebView 连接池与封面并发槽位耗在慢请求上。
 				Timeout: 20 * time.Second,
 			}
-			// 站点响应较慢或偶发 403 时，给单张封面一次重试机会，避免空白占位。
+			// 站点响应较慢或偶发 403 时，给单张封面重试机会，避免空白占位；
+			// 遇到 429（请求过于频繁）时拉开退避间隔，避免立刻重试继续触发限流。
 			var response HTTPResponse
 			var handled bool
 			var err error
-			for attempt := 0; attempt < 2; attempt++ {
+			for attempt := 0; attempt < 4; attempt++ {
 				response, handled, err = channel.roundTrip(ctx, request)
 				if !handled || (err == nil && response.Status == http.StatusOK) || response.Oversized {
 					break
 				}
+				if attempt >= 1 {
+					// 只有 429 限流才多次退避重试；网络错误与其他状态码沿用“最多两次”。
+					if err != nil || response.Status != http.StatusTooManyRequests {
+						break
+					}
+				}
 				if ctx.Err() != nil {
 					break
+				}
+				wait := 600 * time.Millisecond
+				if err == nil && response.Status == http.StatusTooManyRequests {
+					wait = 1500 * time.Millisecond << attempt
+					if retryAfter := browserRetryAfter(response.Header); retryAfter > wait {
+						wait = retryAfter
+					}
+					if wait > 8*time.Second {
+						wait = 8 * time.Second
+					}
 				}
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
-				case <-time.After(600 * time.Millisecond):
+				case <-time.After(wait):
 				}
 			}
 			if handled {

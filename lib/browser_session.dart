@@ -34,6 +34,24 @@ final class BrowserSession {
   int _sequence = 0;
   void Function(String message)? _onMessage;
 
+  // 封面图片请求的节流与限流退避：站点（Cloudflare）对同主机短时间大量
+  // 图片请求会返回 HTTP 429。图片单独限制并发并保持启动间隔，一旦收到
+  // 429 暂停后续封面派发并按指数退避恢复，避免越刷越慢、整批失败。
+  static const _maxConcurrentImages = 2;
+  static const _imageSpacing = Duration(milliseconds: 150);
+  static const _imageBackoff = [
+    Duration(milliseconds: 1500),
+    Duration(milliseconds: 3000),
+    Duration(milliseconds: 6000),
+    Duration(milliseconds: 10000),
+  ];
+  final List<Map<String, dynamic>> _imageQueue = [];
+  int _imageInflight = 0;
+  DateTime? _lastImageStart;
+  DateTime _imageNotBefore = DateTime.fromMillisecondsSinceEpoch(0);
+  int _imageBackoffStep = 0;
+  Timer? _imagePumpTimer;
+
   bool get active => _active;
   String get label => _label;
 
@@ -109,11 +127,14 @@ final class BrowserSession {
     if (!foreground) {
       _poll?.cancel();
       _poll = null;
+      _imagePumpTimer?.cancel();
+      _imagePumpTimer = null;
     } else if (_active && controller != null && _poll == null) {
       _poll = Timer.periodic(
         const Duration(milliseconds: 180),
         (_) => _drain(),
       );
+      _pumpImages();
       unawaited(_drain());
     }
   }
@@ -207,7 +228,20 @@ final class BrowserSession {
   void detach() {
     _poll?.cancel();
     _poll = null;
+    _imagePumpTimer?.cancel();
+    _imagePumpTimer = null;
     _active = false;
+    final queued = List<Map<String, dynamic>>.of(_imageQueue);
+    _imageQueue.clear();
+    for (final request in queued) {
+      final id = request['id'] as String?;
+      if (id == null) continue;
+      unawaited(
+        _native
+            .browserFetchComplete(id, {'error': '浏览器会话已断开'})
+            .catchError((_) => false),
+      );
+    }
     for (final entry in _waiting.values) {
       if (!entry.isCompleted) {
         entry.completeError('浏览器会话已断开');
@@ -243,36 +277,111 @@ final class BrowserSession {
 
   static const _maxConcurrentFetches = 4;
 
+  static bool _acceptsImage(Map<String, dynamic> request) {
+    final raw = request['headers'];
+    if (raw is! Map) return false;
+    for (final entry in raw.entries) {
+      if (entry.key is String &&
+          (entry.key as String).toLowerCase() == 'accept' &&
+          entry.value is String) {
+        return (entry.value as String).toLowerCase().contains('image/');
+      }
+    }
+    return false;
+  }
+
+  bool _isImageRequest(Map<String, dynamic> request) {
+    final url = request['url'] as String? ?? '';
+    if (url.isEmpty || !_sameOrigin(_home, url)) return false;
+    return _acceptsImage(request);
+  }
+
   /// 持续填补空闲并发槽位：每完成一个请求立刻向宿主领取下一个待处理请求。
-  /// 这样批量封面请求不会一次性全部出队排长队，领先请求也不会阻塞队列。
+  /// 页面请求直接执行；封面图片进入独立的节流队列，避免同时发出大量图片
+  /// 请求触发站点 429 限流。
   Future<void> _drain() async {
     if (_draining || !_active || !_foreground || controller == null) return;
     _draining = true;
     try {
-      while (_active &&
-          _foreground &&
-          controller != null &&
-          _inflight < _maxConcurrentFetches) {
-        final need = _maxConcurrentFetches - _inflight;
+      while (_active && _foreground && controller != null) {
+        // 已领取但还在排队的图片也占名额，避免一次把整批封面领进 Dart 队列。
+        final need = _maxConcurrentFetches - (_inflight + _imageQueue.length);
+        if (need <= 0) break;
         final requests = await _native
             .browserFetchPending(limit: need)
             .timeout(const Duration(seconds: 5));
         if (requests.isEmpty) break;
         for (final request in requests) {
           if (!_active || !_foreground || controller == null) break;
-          _inflight++;
-          unawaited(
-            _execute(request).catchError((_) {}).whenComplete(() {
-              _inflight--;
-              if (_active && _foreground) unawaited(_drain());
-            }),
-          );
+          if (_isImageRequest(request)) {
+            _imageQueue.add(request);
+          } else {
+            _startRequest(request);
+          }
         }
+        _pumpImages();
       }
     } catch (_) {
       // 下一次轮询会继续处理未完成的请求。
     } finally {
       _draining = false;
+    }
+  }
+
+  void _startRequest(Map<String, dynamic> request, {bool image = false}) {
+    _inflight++;
+    unawaited(
+      _execute(request).catchError((_) {}).whenComplete(() {
+        _inflight--;
+        if (image) {
+          _imageInflight--;
+          if (_active && _foreground) _pumpImages();
+        }
+        if (_active && _foreground) unawaited(_drain());
+      }),
+    );
+  }
+
+  /// 按「图片并发上限 + 最小启动间隔 + 429 冷却窗口」派发排队中的封面请求。
+  void _pumpImages() {
+    _imagePumpTimer?.cancel();
+    _imagePumpTimer = null;
+    if (!_active || !_foreground || controller == null) return;
+    while (_imageQueue.isNotEmpty && _imageInflight < _maxConcurrentImages) {
+      final now = DateTime.now();
+      var readyAt = _imageNotBefore.isAfter(now) ? _imageNotBefore : now;
+      final last = _lastImageStart;
+      if (last != null) {
+        final spaced = last.add(_imageSpacing);
+        if (spaced.isAfter(readyAt)) readyAt = spaced;
+      }
+      if (readyAt.isAfter(now)) {
+        _imagePumpTimer = Timer(readyAt.difference(now), _pumpImages);
+        return;
+      }
+      final request = _imageQueue.removeAt(0);
+      _imageInflight++;
+      _lastImageStart = now;
+      _startRequest(request, image: true);
+    }
+  }
+
+  /// 收到 429 后暂停后续封面请求，并按指数退避逐步放宽；冷却期外的重复
+  /// 429 不会重复刷日志。
+  void _noteImageRateLimited() {
+    final now = DateTime.now();
+    final wasCooling = _imageNotBefore.isAfter(now);
+    final step = _imageBackoffStep.clamp(0, _imageBackoff.length - 1);
+    final delay = _imageBackoff[step];
+    _imageBackoffStep = (step + 1).clamp(0, _imageBackoff.length - 1);
+    final until = now.add(delay);
+    if (until.isAfter(_imageNotBefore)) _imageNotBefore = until;
+    if (!wasCooling) {
+      DiaryService.add(
+        '[Browser] 封面请求触发站点限流（HTTP 429），暂停 ${delay.inMilliseconds}ms 后继续',
+        level: 'warning',
+        event: 'browser.fetch',
+      );
     }
   }
 
@@ -357,14 +466,25 @@ final class BrowserSession {
         }
       }
       final body = result['body'] is String ? result['body'] as String : '';
+      final isImage = acceptHeader.contains('image/');
+      if (isImage) {
+        if (status == 429) {
+          _noteImageRateLimited();
+        } else if (status == 200) {
+          _imageBackoffStep = 0;
+        }
+      }
       if (status == 403 || status == 429) {
-        DiaryService.add(
-          '[Browser] HTTP $status $method $url',
-          level: 'warning',
-          event: 'browser.fetch',
-        );
+        // 封面 429 已有聚合的限流日志，不再逐张刷屏。
+        if (!(isImage && status == 429)) {
+          DiaryService.add(
+            '[Browser] HTTP $status $method $url',
+            level: 'warning',
+            event: 'browser.fetch',
+          );
+        }
         // 单张图片被拒不代表整个浏览器会话失效，避免级联让后续目录请求退回普通 HTTP。
-        if (!acceptHeader.contains('image/')) {
+        if (!isImage) {
           String text = '';
           try {
             text = utf8.decode(base64Decode(body), allowMalformed: true);

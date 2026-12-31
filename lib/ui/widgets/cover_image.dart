@@ -434,7 +434,10 @@ class _CoverImageState extends State<CoverImage>
     if (_autoRetries >= 2 || !_shouldAutoRetry(error)) return;
     _autoRetries++;
     _cancelAutoRetry();
-    _autoRetryTimer = Timer(Duration(milliseconds: 1200 * _autoRetries), () {
+    final message = error is AppFailure ? error.rawMessage : '$error';
+    // 429 说明站点正在限流：退避时间拉长，避免重试本身继续加重限流。
+    final base = message.contains('429') ? 4000 : 1200;
+    _autoRetryTimer = Timer(Duration(milliseconds: base * _autoRetries), () {
       if (!mounted || token != _loadToken) return;
       unawaited(_retry(null, force: false));
     });
