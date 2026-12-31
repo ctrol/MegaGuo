@@ -43,6 +43,8 @@ type Downloader struct {
 	disableHLSAdFilter atomic.Bool
 	incognito          atomic.Value
 	bt                 btEngine
+	browserOnce        sync.Once
+	browser            *browserChannel
 }
 
 func (d *Downloader) filterHLSAdsEnabled() bool {
@@ -88,6 +90,7 @@ type nativeInput struct {
 	JobID           string                  `json:"jobId"`
 	Command         string                  `json:"command"`
 	Action          string                  `json:"action"`
+	BrowserResult   browserChannelResult    `json:"browserResult"`
 	Directory       string                  `json:"directory"`
 	Cache           string                  `json:"cache"`
 	Downloads       string                  `json:"downloads"`
@@ -538,6 +541,20 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "workLease":
 		count, err := engine.workLease(input.JobID, input.Command)
 		return map[string]int{"count": count}, err
+	case "browserChannel":
+		channel := engine.downloader.browserChannel()
+		switch input.Command {
+		case "enable":
+			channel.setActive(true)
+		case "disable":
+			channel.setActive(false)
+		}
+		return channel.status(), nil
+	case "browserFetchPending":
+		return map[string]any{"requests": engine.downloader.browserChannel().pendingRequests()}, nil
+	case "browserFetchComplete":
+		ok := engine.downloader.browserChannel().complete(input.JobID, input.BrowserResult)
+		return map[string]bool{"ok": ok}, nil
 	case "downloads":
 		return engine.downloads.snapshotSince(input.Since)
 	case "enqueueDownloads":

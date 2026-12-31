@@ -1,0 +1,226 @@
+package core
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// browserChannel 把指定站点的请求转交给 App 内的真实浏览器会话（WKWebView / Android WebView），
+// 用于通过绑定 Cookie、User-Agent 与 TLS 指纹的 Cloudflare 校验。
+type browserChannel struct {
+	mu          sync.Mutex
+	active      bool
+	nextID      int64
+	pending     map[string]*browserChannelJob
+	needsVerify atomic.Bool
+}
+
+type browserChannelJob struct {
+	request    browserChannelRequest
+	done       chan browserChannelResult
+	dispatched bool
+}
+
+type browserChannelRequest struct {
+	ID      string            `json:"id"`
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+}
+
+type browserChannelResult struct {
+	Status  int                 `json:"status"`
+	Headers map[string][]string `json:"headers"`
+	Body    string              `json:"body"`
+	URL     string              `json:"url"`
+	Error   string              `json:"error"`
+}
+
+type browserChannelStatus struct {
+	Active            bool `json:"active"`
+	NeedsVerification bool `json:"needsVerification"`
+	Pending           int  `json:"pending"`
+}
+
+func (d *Downloader) browserChannel() *browserChannel {
+	d.browserOnce.Do(func() {
+		d.browser = &browserChannel{pending: map[string]*browserChannelJob{}}
+	})
+	return d.browser
+}
+
+func isBrowserChannelHost(hostname string) bool {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
+	return host == "www.seedhub.cc" || host == "seedhub.cc"
+}
+
+func browserChannelURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && isBrowserChannelHost(parsed.Hostname())
+}
+
+func isBrowserChallengeResponse(status int, header map[string][]string, body []byte) bool {
+	if status != 403 && status != 429 {
+		return false
+	}
+	for key, values := range header {
+		if !strings.EqualFold(key, "cf-mitigated") {
+			continue
+		}
+		for _, value := range values {
+			if strings.Contains(strings.ToLower(value), "challenge") {
+				return true
+			}
+		}
+	}
+	preview := strings.ToLower(string(body[:min(len(body), 4096)]))
+	return strings.Contains(preview, "just a moment") || strings.Contains(preview, "请稍候")
+}
+
+func (channel *browserChannel) status() browserChannelStatus {
+	channel.mu.Lock()
+	defer channel.mu.Unlock()
+	return browserChannelStatus{
+		Active:            channel.active,
+		NeedsVerification: channel.needsVerify.Load(),
+		Pending:           len(channel.pending),
+	}
+}
+
+func (channel *browserChannel) setActive(active bool) {
+	channel.mu.Lock()
+	channel.active = active
+	if active {
+		channel.needsVerify.Store(false)
+	}
+	channel.mu.Unlock()
+}
+
+func (channel *browserChannel) shouldRoute(rawURL string) bool {
+	if !channel.status().Active {
+		return false
+	}
+	return browserChannelURL(rawURL)
+}
+
+func (channel *browserChannel) pendingRequests() []browserChannelRequest {
+	channel.mu.Lock()
+	defer channel.mu.Unlock()
+	result := make([]browserChannelRequest, 0, len(channel.pending))
+	for _, job := range channel.pending {
+		if job.dispatched {
+			continue
+		}
+		job.dispatched = true
+		result = append(result, job.request)
+	}
+	return result
+}
+
+func (channel *browserChannel) complete(id string, result browserChannelResult) bool {
+	channel.mu.Lock()
+	job := channel.pending[id]
+	if job == nil {
+		channel.mu.Unlock()
+		return false
+	}
+	delete(channel.pending, id)
+	channel.mu.Unlock()
+	if strings.Contains(strings.ToLower(result.Error), "challenge") || result.Status == 403 {
+		body, _ := base64.StdEncoding.DecodeString(result.Body)
+		if isBrowserChallengeResponse(result.Status, result.Headers, body) {
+			channel.needsVerify.Store(true)
+			channel.setActive(false)
+		}
+	}
+	select {
+	case job.done <- result:
+	default:
+	}
+	return true
+}
+
+func (channel *browserChannel) roundTrip(ctx context.Context, input HTTPRequest) (HTTPResponse, bool, error) {
+	if channel == nil || !channel.shouldRoute(input.URL) {
+		return HTTPResponse{}, false, nil
+	}
+	channel.mu.Lock()
+	channel.nextID++
+	id := fmt.Sprintf("bc-%d", channel.nextID)
+	job := &browserChannelJob{
+		request: browserChannelRequest{
+			ID:      id,
+			Method:  input.Method,
+			URL:     input.URL,
+			Headers: input.Header,
+			Body:    base64.StdEncoding.EncodeToString(input.Body),
+		},
+		done: make(chan browserChannelResult, 1),
+	}
+	channel.pending[id] = job
+	channel.mu.Unlock()
+
+	timeout := input.Timeout
+	if timeout <= 0 || timeout > 35*time.Second {
+		timeout = 35 * time.Second
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case result := <-job.done:
+		channel.mu.Lock()
+		delete(channel.pending, id)
+		channel.mu.Unlock()
+		if result.Error != "" {
+			return HTTPResponse{}, true, errors.New(result.Error)
+		}
+		body, err := base64.StdEncoding.DecodeString(result.Body)
+		if err != nil {
+			return HTTPResponse{}, true, fmt.Errorf("浏览器响应解码失败：%w", err)
+		}
+		limit := input.Limit
+		if limit <= 0 {
+			limit = 4 << 20
+		}
+		oversized := int64(len(body)) > limit
+		if oversized {
+			body = body[:limit]
+		}
+		response := HTTPResponse{
+			Status:    result.Status,
+			Header:    result.Headers,
+			Body:      body,
+			URL:       result.URL,
+			Oversized: oversized,
+		}
+		if isBrowserChallengeResponse(response.Status, response.Header, response.Body) {
+			channel.needsVerify.Store(true)
+			channel.setActive(false)
+		}
+		return response, true, nil
+	case <-ctx.Done():
+		channel.mu.Lock()
+		delete(channel.pending, id)
+		channel.mu.Unlock()
+		return HTTPResponse{}, true, ctx.Err()
+	case <-timer.C:
+		channel.mu.Lock()
+		delete(channel.pending, id)
+		channel.mu.Unlock()
+		return HTTPResponse{}, true, errors.New("浏览器会话响应超时，请重新完成站点验证")
+	}
+}
+
+func browserChannelResponseJSON(result browserChannelResult) string {
+	raw, _ := json.Marshal(result)
+	return string(raw)
+}

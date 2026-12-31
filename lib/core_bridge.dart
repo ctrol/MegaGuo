@@ -1022,6 +1022,9 @@ class NativeRepository extends AppRepository {
     'resetNetwork',
     'recordVideoDiagnostic',
     'setIncognito',
+    'browserChannel',
+    'browserFetchPending',
+    'browserFetchComplete',
   };
   static const _unrestrictedCastCommands = {'stop', 'active'};
   static const _unrestrictedLanCommands = {
@@ -1126,6 +1129,30 @@ class NativeRepository extends AppRepository {
         await Future.wait([clearRun(), send('clearDiagnostics')]);
       },
     );
+  }
+
+  Future<Map<String, dynamic>> browserChannelStatus({String? command}) => _call({
+    'action': 'browserChannel',
+    'command': ?command,
+  });
+
+  Future<List<Map<String, dynamic>>> browserFetchPending() async {
+    final result = await _call({'action': 'browserFetchPending'});
+    final raw = result['requests'];
+    if (raw is! List) return const [];
+    return raw.whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<bool> browserFetchComplete(
+    String id,
+    Map<String, dynamic> result,
+  ) async {
+    final data = await _call({
+      'action': 'browserFetchComplete',
+      'jobId': id,
+      'browserResult': result,
+    });
+    return data['ok'] == true;
   }
 
   @override

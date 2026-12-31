@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../browser_session.dart';
 import '../../content_translation.dart';
 import '../../core_bridge.dart';
 import '../../drama_feed.dart';
@@ -466,8 +467,12 @@ class _CategoriesPageState extends State<CategoriesPage> {
                       title: tr('暂时无法加载'),
                       message: feed.error,
                       icon: Icons.cloud_off_rounded,
-                      action: tr('重试'),
-                      onAction: () => feed.reload(force: true),
+                      action: BrowserSession.isVerificationError(feed.error)
+                          ? tr('打开浏览器验证')
+                          : tr('重试'),
+                      onAction: BrowserSession.isVerificationError(feed.error)
+                          ? () => BrowserSession.instance.show()
+                          : () => feed.reload(force: true),
                     )
                   : StatusView(
                       key: const ValueKey('empty'),

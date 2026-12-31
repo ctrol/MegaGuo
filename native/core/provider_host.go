@@ -186,6 +186,21 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		}
 		defer release()
 	}
+	if channel := d.browserChannel(); channel.shouldRoute(input.URL) {
+		response, handled, err := channel.roundTrip(ctx, input)
+		if handled {
+			if err != nil {
+				return HTTPResponse{}, fmt.Errorf("%s浏览器会话请求失败：%w", input.Label, err)
+			}
+			if response.Blocked || isBrowserChallengeResponse(response.Status, response.Header, response.Body) {
+				return response, fmt.Errorf("%s HTTP %d：站点要求浏览器验证，请重新完成站点验证", input.Label, response.Status)
+			}
+			if response.Status < 200 || response.Status >= 300 {
+				return response, fmt.Errorf("%s HTTP %d：站点返回异常状态", input.Label, response.Status)
+			}
+			return response, nil
+		}
+	}
 	limit, timeout := input.Limit, input.Timeout
 	if limit <= 0 {
 		limit = 4 << 20
@@ -273,6 +288,9 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	result := HTTPResponse{Status: response.StatusCode, Header: response.Header.Clone(), Blocked: blocked, URL: request.URL.String()}
 	if response.Request != nil && response.Request.URL != nil {
 		result.URL = response.Request.URL.String()
+	}
+	if browserChannelURL(input.URL) && isBrowserChallengeResponse(response.StatusCode, response.Header, data) {
+		d.browserChannel().needsVerify.Store(true)
 	}
 	if !oversized {
 		result.Body = data

@@ -11,6 +11,7 @@ import '../app_device.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../background_playback.dart';
+import '../browser_session.dart';
 import '../content_translation.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
@@ -466,8 +467,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       theme: _themes.$1,
       darkTheme: _themes.$2,
       themeMode: AppTheme.mode(store?.themeMode ?? 'system'),
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: AppTheme.systemBars(Theme.of(context).brightness),
+      builder: (context, child) => BrowserSession.overlay(
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppTheme.systemBars(Theme.of(context).brightness),
         child: Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: _pointerDown,
@@ -532,6 +534,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               ),
             ),
           ),
+        ),
         ),
       ),
       themeAnimationDuration: paletteChanged

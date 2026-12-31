@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../browser_session.dart';
 import '../../content_translation.dart';
 import '../../drama_feed.dart';
 import '../../explore_feed.dart';
@@ -830,13 +831,16 @@ class ExplorePageState extends State<ExplorePage> {
       );
     }
     if (feed.error.isNotEmpty) {
+      final verify = BrowserSession.isVerificationError(feed.error);
       return StatusView(
         key: const ValueKey('error'),
         title: tr('暂时无法加载'),
         message: feed.error,
         icon: Icons.cloud_off_rounded,
-        action: tr('重试'),
-        onAction: () => feed.reload(force: true),
+        action: verify ? tr('打开浏览器验证') : tr('重试'),
+        onAction: verify
+            ? () => BrowserSession.instance.show()
+            : () => feed.reload(force: true),
       );
     }
     return StatusView(
