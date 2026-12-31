@@ -41,6 +41,7 @@ type nativeDownloadJob struct {
 	Folder        string       `json:"folder,omitempty"`
 	Bytes         int64        `json:"bytes"`
 	Total         int64        `json:"total"`
+	Speed         int64        `json:"speed,omitempty"`
 	Progress      float64      `json:"progress"`
 	Error         string       `json:"error,omitempty"`
 	Created       int64        `json:"created"`
@@ -174,8 +175,15 @@ func currentProviderRegistryStamp() providerRegistryStamp {
 	return providerRegistryStamp{count: len(providerRegistry.descriptors), hash: hash}
 }
 
+type nativeDownloadSpeedSample struct {
+	bytes int64
+	at    time.Time
+}
+
 type nativeDownloads struct {
 	mu            sync.Mutex
+	speedSamples  map[string]nativeDownloadSpeedSample
+	swarmHashes   map[string]string
 	root          string
 	engine        *nativeEngine
 	jobs          map[string]*nativeDownloadRecord
@@ -220,7 +228,8 @@ func (manager *nativeDownloads) pendingCountLocked() int {
 
 func newNativeDownloads(engine *nativeEngine) *nativeDownloads {
 	manager := &nativeDownloads{root: nativeDownloadLocation(engine.directory, engine.defaultDownloads), engine: engine,
-		jobs: map[string]*nativeDownloadRecord{}, active: map[string]context.CancelFunc{}, converting: map[string]bool{}}
+		jobs: map[string]*nativeDownloadRecord{}, active: map[string]context.CancelFunc{}, converting: map[string]bool{},
+		speedSamples: map[string]nativeDownloadSpeedSample{}, swarmHashes: map[string]string{}}
 	settings := engine.resourceSettings()
 	manager.concurrency, manager.bySource = settings.DownloadConcurrency, settings.DownloadBySource
 	manager.resolve = func(ctx context.Context, job nativeDownloadJob) (ProviderMedia, error) {
@@ -352,6 +361,8 @@ func (manager *nativeDownloads) snapshotLocked() ([]nativeDownloadJob, error) {
 	if manager.loadErr != nil {
 		return nil, manager.loadErr
 	}
+	manager.refreshStalledSpeedsLocked()
+	manager.refreshSwarmLocked()
 	jobs := make([]nativeDownloadJob, 0, len(manager.jobs))
 	for _, record := range manager.jobs {
 		if nativeDownloadAvailable(record.nativeDownloadJob) {
@@ -524,6 +535,8 @@ func (manager *nativeDownloads) control(id, action string) error {
 			if action != "resumeAll" && (job.State == "queued" || job.State == "downloading") {
 				remember(job)
 				job.State = "paused"
+				job.Speed = 0
+				delete(manager.speedSamples, job.ID)
 				cancelIDs = append(cancelIDs, job.ID)
 			}
 			if action == "resumeAll" && (job.State == "paused" || job.State == "failed") {
@@ -549,6 +562,8 @@ func (manager *nativeDownloads) control(id, action string) error {
 		case "pause":
 			if job.State == "queued" || job.State == "downloading" {
 				job.State = "paused"
+				job.Speed = 0
+				delete(manager.speedSamples, id)
 				cancelIDs = append(cancelIDs, id)
 			}
 		case "resume":
@@ -646,9 +661,92 @@ func (manager *nativeDownloads) progress(id string, downloaded, total int64, pro
 		return
 	}
 	clamped := max(0, min(progress, 1))
-	if job.Bytes != downloaded || job.Total != total || job.Progress != clamped {
-		job.Bytes, job.Total, job.Progress = downloaded, total, clamped
+	if manager.speedSamples == nil {
+		manager.speedSamples = map[string]nativeDownloadSpeedSample{}
+	}
+	if manager.swarmHashes == nil {
+		manager.swarmHashes = map[string]string{}
+	}
+	manager.refreshJobSwarmLocked(id, job.Chapter)
+	now := time.Now()
+	speed := job.Speed
+	if sample, ok := manager.speedSamples[id]; ok && now.After(sample.at) {
+		elapsed := now.Sub(sample.at).Seconds()
+		if elapsed >= 0.2 {
+			var instant int64
+			if downloaded > sample.bytes {
+				instant = int64(float64(downloaded-sample.bytes) / elapsed)
+			}
+			if instant > 0 {
+				if speed > 0 {
+					speed = (speed*2 + instant) / 3
+				} else {
+					speed = instant
+				}
+			} else if elapsed >= 1 {
+				speed = 0
+			}
+			manager.speedSamples[id] = nativeDownloadSpeedSample{bytes: downloaded, at: now}
+		}
+	} else if !ok {
+		manager.speedSamples[id] = nativeDownloadSpeedSample{bytes: downloaded, at: now}
+	}
+	if job.Bytes != downloaded || job.Total != total || job.Progress != clamped || job.Speed != speed {
+		job.Bytes, job.Total, job.Progress, job.Speed = downloaded, total, clamped, speed
 		manager.invalidateSnapshotLocked()
+	}
+}
+
+func (manager *nativeDownloads) refreshSwarmLocked() {
+	for id := range manager.swarmHashes {
+		record := manager.jobs[id]
+		if record == nil || record.State != "downloading" {
+			continue
+		}
+		manager.refreshJobSwarmLocked(id, record.Chapter)
+	}
+}
+
+func (manager *nativeDownloads) refreshJobSwarmLocked(id string, chapter Chapter) {
+	hash := manager.swarmHashes[id]
+	if hash == "" || manager.engine == nil || manager.engine.downloader == nil || manager.engine.downloader.bt == nil {
+		return
+	}
+	status, ok := manager.engine.downloader.bt.Status(hash)
+	if !ok {
+		return
+	}
+	seeders, ok := status["seeders"].(int)
+	if !ok {
+		return
+	}
+	if chapter.Seeders != nil && *chapter.Seeders == seeders {
+		return
+	}
+	record := manager.jobs[id]
+	if record == nil || record.State != "downloading" {
+		return
+	}
+	value := seeders
+	record.Chapter.Seeders = &value
+	manager.invalidateSnapshotLocked()
+}
+
+func (manager *nativeDownloads) refreshStalledSpeedsLocked() {
+	if len(manager.speedSamples) == 0 {
+		return
+	}
+	now := time.Now()
+	for id, sample := range manager.speedSamples {
+		record := manager.jobs[id]
+		if record == nil || record.State != "downloading" {
+			delete(manager.speedSamples, id)
+			continue
+		}
+		if now.Sub(sample.at) > 3*time.Second && record.Speed != 0 {
+			record.Speed = 0
+			manager.invalidateSnapshotLocked()
+		}
 	}
 }
 
@@ -662,10 +760,13 @@ func (manager *nativeDownloads) run(ctx context.Context, job nativeDownloadJob) 
 		cancel()
 	}
 	delete(manager.active, job.ID)
+	delete(manager.speedSamples, job.ID)
+	delete(manager.swarmHashes, job.ID)
 	record := manager.jobs[job.ID]
 	if record == nil {
 		return
 	}
+	record.Speed = 0
 	switch {
 	case record.State == "removing":
 		if removeErr := manager.removeFiles(*record); removeErr == nil {

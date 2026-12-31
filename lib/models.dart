@@ -613,6 +613,7 @@ class DownloadJob {
     required this.state,
     this.bytes = 0,
     this.total = 0,
+    this.speed = 0,
     this.progress = 0,
     this.quality = 0,
     this.actualQuality = 0,
@@ -636,6 +637,7 @@ class DownloadJob {
   final String state;
   final int bytes;
   final int total;
+  final int speed;
   final double progress;
   final int quality;
   final int actualQuality;
@@ -651,6 +653,7 @@ class DownloadJob {
           progress == other.progress &&
           bytes == other.bytes &&
           total == other.total &&
+          speed == other.speed &&
           revision == other.revision &&
           created == other.created &&
           archived == other.archived &&
@@ -682,6 +685,7 @@ class DownloadJob {
     state: value['state'] as String? ?? 'failed',
     bytes: intValue(value['bytes']),
     total: intValue(value['total']),
+    speed: intValue(value['speed']),
     progress: ((value['progress'] as num?)?.toDouble() ?? 0).clamp(0, 1),
     quality: intValue(value['quality']),
     actualQuality: intValue(value['actualQuality']),

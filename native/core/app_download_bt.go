@@ -90,6 +90,14 @@ func (manager *nativeDownloads) transferBT(ctx context.Context, job nativeDownlo
 	if err != nil {
 		return nativeDownloadResult{}, err
 	}
+	manager.mu.Lock()
+	if manager.swarmHashes == nil {
+		manager.swarmHashes = map[string]string{}
+	}
+	if hash := handle.InfoHash(); hash != "" {
+		manager.swarmHashes[job.ID] = hash
+	}
+	manager.mu.Unlock()
 	files := handle.Files()
 	fileIndex, err := selectBTFile(files, media.FileIndex)
 	if err != nil {

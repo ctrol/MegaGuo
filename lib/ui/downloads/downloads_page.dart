@@ -1123,7 +1123,8 @@ class _JobRow extends StatelessWidget {
         : converted != null
         ? '${job.stateLabel} ${(converted * 100).round()}%'
         : job.stateLabel;
-    final detail = switch (job.state) {
+    final speed = downloading ? formatSpeed(job.speed) : '';
+    final sizeDetail = switch (job.state) {
       'failed' => localizeNativeMessage(job.error),
       'queued' || 'converting' => '',
       _ when job.total > 0 =>
@@ -1131,6 +1132,9 @@ class _JobRow extends StatelessWidget {
       _ when job.bytes > 0 => formatBytes(job.bytes),
       _ => '',
     };
+    final detail = speed.isEmpty
+        ? sizeDetail
+        : [speed, if (sizeDetail.isNotEmpty) sizeDetail].join(' · ');
     final secondary = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
     final title = tr('{0} 第 {1} 集', [job.drama.title, job.episode.number]);
     return Semantics(

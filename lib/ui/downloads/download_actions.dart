@@ -14,6 +14,9 @@ String formatBytes(int bytes) => bytes >= 1 << 30
     ? '${(bytes / (1 << 20)).toStringAsFixed(1)} MB'
     : '${(bytes / 1024).round()} KB';
 
+String formatSpeed(int bytesPerSecond) =>
+    bytesPerSecond > 0 ? '${formatBytes(bytesPerSecond)}/s' : '';
+
 void showMessage(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 

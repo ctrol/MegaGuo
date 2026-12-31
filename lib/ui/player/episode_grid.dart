@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
+import '../detail/episode_filter_bar.dart';
 import '../widgets/cover_image.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -82,8 +83,13 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     super.dispose();
   }
 
-  double get _cellHeight =>
-      widget.desktopPlayer && !episodesNamed(_episodes) ? 40.0 : 48.0;
+  bool get _named => episodesNamed(_episodes);
+  bool get _showMeta => _named && _episodes.any((episode) => episode.hasTorrentMeta);
+  double get _cellHeight => widget.desktopPlayer && !_named
+      ? 40.0
+      : _showMeta
+      ? 68.0
+      : 48.0;
   double get _rowExtent => _cellHeight + _cellGap;
   double get _top => _listTop + (_headerKey.currentContext?.size?.height ?? 0);
 
@@ -567,6 +573,27 @@ class _EpisodeCell extends StatelessWidget {
     if (!named && !current && marker == null && !episode.vip) {
       body = Center(child: Text('${episode.number}', style: style));
     } else {
+      final titleRow = Row(
+        mainAxisAlignment: named
+            ? MainAxisAlignment.start
+            : MainAxisAlignment.center,
+        spacing: 4,
+        children: [
+          if (current)
+            Icon(Icons.equalizer_rounded, size: 14, color: foreground),
+          if (named)
+            Expanded(
+              child: Text(
+                episode.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            )
+          else
+            Text('${episode.number}', style: style),
+        ],
+      );
       final label = Padding(
         padding: named
             ? EdgeInsets.fromLTRB(
@@ -576,27 +603,21 @@ class _EpisodeCell extends StatelessWidget {
                 0,
               )
             : EdgeInsets.zero,
-        child: Row(
-          mainAxisAlignment: named
-              ? MainAxisAlignment.start
-              : MainAxisAlignment.center,
-          spacing: 4,
-          children: [
-            if (current)
-              Icon(Icons.equalizer_rounded, size: 14, color: foreground),
-            if (named)
-              Expanded(
-                child: Text(
-                  episode.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: style,
-                ),
+        child: named && episode.hasTorrentMeta
+            ? Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 3,
+                children: [
+                  titleRow,
+                  EpisodeMetaLine(
+                    episode: episode,
+                    color: colors.onSurfaceVariant,
+                    fontSize: 11.5,
+                  ),
+                ],
               )
-            else
-              Text('${episode.number}', style: style),
-          ],
-        ),
+            : titleRow,
       );
       body = marker == null && !episode.vip
           ? label
