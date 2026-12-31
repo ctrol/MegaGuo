@@ -77,15 +77,19 @@ func safeBTDownloadName(raw string, index int) string {
 // 之后复用下载队列的转换与本地播放流程。
 func (manager *nativeDownloads) transferBT(ctx context.Context, job nativeDownloadJob, media ProviderMedia) (nativeDownloadResult, error) {
 	engine := manager.engine
-	if engine == nil || engine.downloader == nil || engine.downloader.bt == nil {
+	if engine == nil || engine.downloader == nil {
 		return nativeDownloadResult{}, errBTUnsupported
+	}
+	client, err := engine.downloader.btClient()
+	if err != nil {
+		return nativeDownloadResult{}, err
 	}
 	source, err := engine.prepareBTSource(ctx, media)
 	if err != nil {
 		return nativeDownloadResult{}, err
 	}
 	resolveCtx, cancelResolve := context.WithTimeout(ctx, btResolveTimeout)
-	handle, err := engine.downloader.bt.Resolve(resolveCtx, source)
+	handle, err := client.Resolve(resolveCtx, source)
 	cancelResolve()
 	if err != nil {
 		return nativeDownloadResult{}, err

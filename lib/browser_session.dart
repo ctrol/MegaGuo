@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'app_language.dart';
@@ -18,16 +20,22 @@ final class BrowserSession {
   static final BrowserSession instance = BrowserSession._();
 
   static const _channelName = 'ModuleBrowserBridge';
+  static const _verifiedKey = 'browserSession.verifiedModules';
   static final _native = NativeRepository();
 
   final visible = ValueNotifier<bool>(false);
+  /// WebView 控制器创建/销毁时递增，通知常驻覆盖层重新挂载或卸载原生视图。
+  final ValueNotifier<int> controllerChanged = ValueNotifier<int>(0);
   WebViewController? controller;
   Timer? _poll;
   bool _draining = false;
   bool _foreground = true;
+  bool _restoring = false;
+  int _generation = 0;
   int _inflight = 0;
   bool _active = false;
   String _label = 'SeedHub';
+  String _moduleId = 'seedhub';
   String _home = 'https://www.seedhub.cc/';
   final Map<String, Completer<Map<String, dynamic>>> _waiting = {};
   Completer<void>? _loadCompleter;
@@ -89,30 +97,151 @@ final class BrowserSession {
     return null;
   }
 
+  String _moduleHost(SourceModule module) => module.hosts
+      .map((item) => item.replaceFirst(RegExp(r'^\.'), '').trim())
+      .firstWhere((item) => item.isNotEmpty, orElse: () => 'www.seedhub.cc');
+
+  bool _selectModule(SourceModule module) {
+    _label = module.name;
+    _moduleId = module.id;
+    final nextHome = 'https://${_moduleHost(module)}/';
+    if (_home == nextHome) return false;
+    _home = nextHome;
+    _dropController();
+    return true;
+  }
+
+  /// 释放当前 WebView：递增代次让旧的页面回调失效，并断开 Go 浏览器通道。
+  void _dropController() {
+    _generation++;
+    controller = null;
+    detach();
+    controllerChanged.value++;
+  }
+
+  WebViewController _openController() {
+    controller ??= _createController();
+    controllerChanged.value++;
+    return controller!;
+  }
+
+  /// 进入后台时释放常驻 WebView，降低后台内存占用；站点 Cookie 保存在
+  /// WKWebView 的持久化数据存储中，回到前台会由 [restore] 自动重建会话。
+  void suspend() {
+    if (controller == null) return;
+    _dropController();
+  }
+
+  Future<List<String>> _verifiedModuleIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getStringList(_verifiedKey) ?? const <String>[];
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  Future<void> _rememberVerified() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ids = prefs.getStringList(_verifiedKey) ?? const <String>[];
+      final next = [
+        for (final id in ids)
+          if (id != _moduleId) id,
+        _moduleId,
+      ];
+      await prefs.setStringList(_verifiedKey, next);
+    } catch (_) {}
+  }
+
+  /// 持久化 Cookie 中仍保留站点访问凭证（如 Cloudflare cf_clearance）时视为
+  /// 曾经验证过，用于升级后首次启动或偏好记录缺失时自动恢复。
+  Future<bool> _hasClearance(SourceModule module) async {
+    try {
+      final host = _moduleHost(module);
+      if (host.isEmpty) return false;
+      final cookies = await WebViewCookieManager().getCookies(
+        domain: Uri.parse('https://$host/'),
+      );
+      return cookies.any(
+        (cookie) => cookie.name.toLowerCase().contains('clearance'),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 应用启动或回到前台时自动恢复上次通过站点验证的浏览器会话：
+  /// 凭证仍有效时静默完成激活，无需用户每次进入模块重新点“站点验证”；
+  /// 若站点要求再次人机验证，则保持未激活状态并等待用户从提示入口处理。
+  Future<void> restore() async {
+    if (!Platform.isIOS && !Platform.isAndroid) return;
+    if (_active || _restoring || !_foreground) return;
+    if (controller != null) {
+      // 正在展示验证页时不要打断用户操作；后台重建后的会话则尝试刷新首页续期。
+      if (visible.value) return;
+      await _refreshSession(controller!);
+      return;
+    }
+    _restoring = true;
+    try {
+      final ids = await _verifiedModuleIds();
+      List<SourceModule> modules;
+      try {
+        modules = await _native.modules();
+      } catch (_) {
+        return;
+      }
+      SourceModule? target;
+      for (final id in ids.reversed) {
+        for (final item in modules) {
+          if (item.id == id && item.browserSession) {
+            target = item;
+            break;
+          }
+        }
+        if (target != null) break;
+      }
+      if (target == null) {
+        for (final item in modules) {
+          if (item.browserSession && await _hasClearance(item)) {
+            target = item;
+            break;
+          }
+        }
+      }
+      if (target == null) return;
+      _selectModule(target);
+      if (controller != null) return;
+      _openController();
+    } catch (_) {
+      // 自动恢复失败不影响正常使用，用户仍可从“站点验证”入口手动恢复。
+    } finally {
+      _restoring = false;
+    }
+  }
+
   Future<bool> show({SourceModule? module, String? sourceId}) async {
     final resolved = await _resolveModule(module: module, sourceId: sourceId);
     if (resolved == null) return false;
-    _label = resolved.name;
-    final host = resolved.hosts
-        .map((item) => item.replaceFirst(RegExp(r'^\.'), '').trim())
-        .firstWhere((item) => item.isNotEmpty, orElse: () => 'www.seedhub.cc');
-    final nextHome = 'https://$host/';
-    if (_home != nextHome) {
-      _home = nextHome;
-      controller = null;
-      detach();
+    _selectModule(resolved);
+    if (controller == null) {
+      _openController();
+      visible.value = true;
+      return true;
     }
-    final created = controller == null;
-    controller ??= _createController();
     visible.value = true;
-    if (created) return true;
+    final web = controller!;
+    // 会话曾被停用（过期/后台释放后重建失败）时，先自动刷新首页尝试续期，
+    // 成功则直接可用，失败再展示页面供用户完成验证。
+    if (!_active && await _refreshSession(web)) return true;
     try {
-      final current = await controller!.currentUrl();
+      final current = await web.currentUrl();
       if (current == null || !_sameOrigin(current, _home)) {
-        await _loadHome(controller!);
+        await _loadHome(web);
       }
     } catch (_) {
-      await _loadHome(controller!);
+      await _loadHome(web);
     }
     return true;
   }
@@ -129,6 +258,8 @@ final class BrowserSession {
       _poll = null;
       _imagePumpTimer?.cancel();
       _imagePumpTimer = null;
+      // 正在验证时保留页面，其余情况进入后台即释放常驻 WebView 省内存。
+      if (!visible.value) suspend();
     } else if (_active && controller != null && _poll == null) {
       _poll = Timer.periodic(
         const Duration(milliseconds: 180),
@@ -163,11 +294,14 @@ final class BrowserSession {
     await web.loadRequest(Uri.parse(_home));
     await waiter.future.timeout(
       const Duration(seconds: 25),
-      onTimeout: () => _loadCompleter = null,
+      onTimeout: () {
+        if (identical(_loadCompleter, waiter)) _loadCompleter = null;
+      },
     );
   }
 
   WebViewController _createController() {
+    final generation = _generation;
     final web = WebViewController();
     web.setJavaScriptMode(JavaScriptMode.unrestricted);
     web.addJavaScriptChannel(
@@ -177,18 +311,22 @@ final class BrowserSession {
     web.setNavigationDelegate(
       NavigationDelegate(
         onPageFinished: (url) async {
+          // 页面加载完成时 WebView 可能已被后台释放或切换了站点，忽略旧回调。
+          if (generation != _generation) return;
           final title = _decodeString(
             await web
                 .runJavaScriptReturningResult('document.title')
                 .catchError((_) => '""'),
           ).toLowerCase();
-          if (title.contains('just a moment') || title.contains('请稍候')) {
-            return;
-          }
-          await attach(web);
           final waiter = _loadCompleter;
           _loadCompleter = null;
           if (waiter != null && !waiter.isCompleted) waiter.complete();
+          if (title.contains('just a moment') || title.contains('请稍候')) {
+            if (visible.value) _notify(tr('站点验证尚未完成，请稍候再试'));
+            return;
+          }
+          if (generation != _generation) return;
+          await attach(web);
         },
       ),
     );
@@ -197,29 +335,34 @@ final class BrowserSession {
   }
 
   Future<void> attach(WebViewController web) async {
+    if (!identical(web, controller)) return;
     final title = await _safeTitle(web);
     if (title.toLowerCase().contains('just a moment') ||
         title.contains('请稍候')) {
-      _notify(tr('站点验证尚未完成，请稍候再试'));
+      if (visible.value) _notify(tr('站点验证尚未完成，请稍候再试'));
       return;
     }
+    if (!identical(web, controller)) return;
     controller = web;
     await _native.browserChannelStatus(command: 'enable');
     _active = true;
+    unawaited(_rememberVerified());
     _startPolling();
   }
 
   /// 尝试通过重新加载站点首页让浏览器自动续期访问凭证（Cookie）。
   /// 若页面仍停留在人机验证页，则返回 false 交由用户手动完成验证。
   Future<bool> _refreshSession(WebViewController web) async {
+    if (!identical(web, controller)) return false;
     try {
       await _loadHome(web);
+      if (!identical(web, controller)) return false;
       final title = (await _safeTitle(web)).toLowerCase();
       if (title.contains('just a moment') || title.contains('请稍候')) {
         return false;
       }
       await attach(web);
-      return true;
+      return _active;
     } catch (_) {
       return false;
     }
@@ -771,14 +914,16 @@ class _BrowserSessionOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final session = BrowserSession.instance;
-    return ValueListenableBuilder<bool>(
-      valueListenable: session.visible,
-      builder: (context, shown, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([session.visible, session.controllerChanged]),
+      child: child,
+      builder: (context, child) {
+        final shown = session.visible.value;
         final controller = session.controller;
-        if (controller == null) return child;
+        if (controller == null) return child!;
         return Stack(
           children: [
-            child,
+            child!,
             if (shown)
               _VerificationSheet(controller: controller, label: session.label)
             else

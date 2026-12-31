@@ -79,12 +79,17 @@ func parseBTRange(header string, size int64) (int64, int64, bool, error) {
 }
 
 func (stream *nativeStreamServer) nativeServeBT(ctx context.Context, writer http.ResponseWriter, request *http.Request, asset nativeStreamAsset) {
-	if stream.downloader == nil || stream.downloader.bt == nil {
+	if stream.downloader == nil {
+		http.Error(writer, "BT 引擎不可用", http.StatusNotImplemented)
+		return
+	}
+	client, err := stream.downloader.btClient()
+	if err != nil {
 		http.Error(writer, "BT 引擎不可用", http.StatusNotImplemented)
 		return
 	}
 	resolveCtx, cancel := context.WithTimeout(ctx, btResolveTimeout)
-	handle, err := stream.downloader.bt.Resolve(resolveCtx, btSource{Address: btMagnetPrefix + asset.btHash, Hash: asset.btHash, FileIndex: asset.btFile})
+	handle, err := client.Resolve(resolveCtx, btSource{Address: btMagnetPrefix + asset.btHash, Hash: asset.btHash, FileIndex: asset.btFile})
 	cancel()
 	if err != nil {
 		http.Error(writer, err.Error(), http.StatusBadGateway)
@@ -161,15 +166,19 @@ func (stream *nativeStreamServer) nativeServeBT(ctx context.Context, writer http
 }
 
 func (engine *nativeEngine) nativeOpenBTPlayback(ctx context.Context, choice nativePlaybackChoice, media ProviderMedia) (nativePlan, error) {
-	if engine.downloader == nil || engine.downloader.bt == nil {
+	if engine.downloader == nil {
 		return nativePlan{}, errBTUnsupported
+	}
+	client, err := engine.downloader.btClient()
+	if err != nil {
+		return nativePlan{}, err
 	}
 	source, err := engine.prepareBTSource(ctx, media)
 	if err != nil {
 		return nativePlan{}, err
 	}
 	resolveCtx, cancel := context.WithTimeout(ctx, btResolveTimeout)
-	handle, err := engine.downloader.bt.Resolve(resolveCtx, source)
+	handle, err := client.Resolve(resolveCtx, source)
 	cancel()
 	if err != nil {
 		return nativePlan{}, err
@@ -219,14 +228,18 @@ func (engine *nativeEngine) btSourceFromAddress(ctx context.Context, address str
 }
 
 func (engine *nativeEngine) resolveBT(ctx context.Context, address string, fileIndex int) (map[string]any, error) {
-	if engine.downloader == nil || engine.downloader.bt == nil {
+	if engine.downloader == nil {
 		return nil, errBTUnsupported
+	}
+	client, err := engine.downloader.btClient()
+	if err != nil {
+		return nil, err
 	}
 	source, err := engine.btSourceFromAddress(ctx, address, fileIndex)
 	if err != nil {
 		return nil, err
 	}
-	handle, err := engine.downloader.bt.Resolve(ctx, source)
+	handle, err := client.Resolve(ctx, source)
 	if err != nil {
 		return nil, err
 	}

@@ -62,11 +62,44 @@ type btEngine interface {
 	Close() error
 }
 
+// loadedBT 返回已创建的 BT 引擎；未使用过 BT 时返回 nil，不触发初始化。
+func (d *Downloader) loadedBT() btEngine {
+	if d == nil {
+		return nil
+	}
+	d.btMu.Lock()
+	defer d.btMu.Unlock()
+	return d.bt
+}
+
+// btClient 首次用到 BT 时再创建引擎并监听本地端口，避免应用启动即初始化
+// BT 存储与网络组件。
+func (d *Downloader) btClient() (btEngine, error) {
+	if d == nil {
+		return nil, errBTUnsupported
+	}
+	d.btMu.Lock()
+	defer d.btMu.Unlock()
+	if d.bt != nil {
+		return d.bt, nil
+	}
+	if d.cfg.cacheDir == "" {
+		return nil, errBTUnsupported
+	}
+	client, err := newNativeBTEngine(d.cfg.cacheDir)
+	if err != nil {
+		return nil, err
+	}
+	d.bt = client
+	return client, nil
+}
+
 func (d *Downloader) BTStatus(hash string) (map[string]any, bool) {
-	if d == nil || d.bt == nil {
+	client := d.loadedBT()
+	if client == nil {
 		return nil, false
 	}
-	return d.bt.Status(hash)
+	return client.Status(hash)
 }
 
 func (media ProviderMedia) hasBT() bool {

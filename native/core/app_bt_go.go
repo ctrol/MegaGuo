@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 )
 
 // 站源磁力往往只带 1 个 tracker，移动网络下 UDP/DHT 又容易受限；
@@ -34,6 +36,7 @@ var btExtraTrackers = [][]string{
 type nativeBTEngine struct {
 	mu       sync.Mutex
 	client   *torrent.Client
+	storage  io.Closer
 	torrents map[string]*torrent.Torrent
 }
 
@@ -45,6 +48,14 @@ type nativeBTTorrent struct {
 func newNativeBTEngine(dataDir string) (btEngine, error) {
 	config := torrent.NewDefaultClientConfig()
 	config.DataDir = filepath.Join(dataDir, "bt")
+	// 不使用默认的 .torrent.db（SQLite/bolt）保存分片完成记录：iOS 在
+	// LiveContainer 等共享容器中运行时，后台挂起期间持有 SQLite/文件锁会被
+	// 系统以 0xdead10cc 终止进程。播放缓存无需跨启动保留完成状态，改用内存记录。
+	storageImpl := storage.NewFileWithCompletion(
+		config.DataDir,
+		storage.NewMapPieceCompletion(),
+	)
+	config.DefaultStorage = storageImpl
 	config.ListenPort = 0
 	// 失效 tracker 默认退避到 30 分钟，缩短到 20 秒~3 分钟以便尽快切换可用 tracker
 	config.FailedAnnounceMinInterval = 20 * time.Second
@@ -56,9 +67,10 @@ func newNativeBTEngine(dataDir string) (btEngine, error) {
 	config.HalfOpenConnsPerTorrent = 40
 	client, err := torrent.NewClient(config)
 	if err != nil {
+		_ = storageImpl.Close()
 		return nil, err
 	}
-	return &nativeBTEngine{client: client, torrents: map[string]*torrent.Torrent{}}, nil
+	return &nativeBTEngine{client: client, storage: storageImpl, torrents: map[string]*torrent.Torrent{}}, nil
 }
 
 func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorrent, error) {
@@ -150,7 +162,12 @@ func (e *nativeBTEngine) Close() error {
 		handle.Drop()
 	}
 	e.torrents = map[string]*torrent.Torrent{}
-	return errors.Join(e.client.Close()...)
+	errs := e.client.Close()
+	if e.storage != nil {
+		errs = append(errs, e.storage.Close())
+		e.storage = nil
+	}
+	return errors.Join(errs...)
 }
 
 func (h *nativeBTTorrent) InfoHash() string { return h.hash }

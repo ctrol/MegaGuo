@@ -19,6 +19,7 @@ import (
 type browserChannel struct {
 	mu          sync.Mutex
 	active      bool
+	activated   chan struct{}
 	nextID      int64
 	nextSeq     int64
 	pending     map[string]*browserChannelJob
@@ -60,7 +61,10 @@ type browserChannelStatus struct {
 
 func (d *Downloader) browserChannel() *browserChannel {
 	d.browserOnce.Do(func() {
-		d.browser = &browserChannel{pending: map[string]*browserChannelJob{}}
+		d.browser = &browserChannel{
+			pending:   map[string]*browserChannelJob{},
+			activated: make(chan struct{}),
+		}
 	})
 	return d.browser
 }
@@ -186,8 +190,43 @@ func (channel *browserChannel) setActive(active bool) {
 	channel.active = active
 	if active {
 		channel.needsVerify.Store(false)
+		if channel.activated != nil {
+			close(channel.activated)
+			channel.activated = nil
+		}
+	} else if channel.activated == nil {
+		channel.activated = make(chan struct{})
 	}
 	channel.mu.Unlock()
+}
+
+// waitActive 等待浏览器会话变为激活状态，最多等待 timeout。
+// App 冷启动或从后台恢复时会自动重建并激活会话，启动瞬间发出的页面请求
+// 稍等片刻即可直接成功，不必报错让用户重新验证。
+func (channel *browserChannel) waitActive(ctx context.Context, timeout time.Duration) bool {
+	if channel == nil {
+		return false
+	}
+	channel.mu.Lock()
+	if channel.active {
+		channel.mu.Unlock()
+		return true
+	}
+	wait := channel.activated
+	channel.mu.Unlock()
+	if wait == nil {
+		return false
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-wait:
+		return true
+	case <-timer.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (channel *browserChannel) shouldRoute(rawURL string) bool {

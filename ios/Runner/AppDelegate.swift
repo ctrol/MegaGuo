@@ -177,7 +177,14 @@ final class MediaControls {
   private func send(_ command: String, positionMs: Double? = nil) {
     var arguments: [String: Any] = ["command": command]
     if let positionMs { arguments["positionMs"] = positionMs }
-    channel.invokeMethod("command", arguments: arguments)
+    // 音频会话/耳机路由通知可能从非主线程触发，Flutter 通道调用统一回到主线程。
+    if Thread.isMainThread {
+      channel.invokeMethod("command", arguments: arguments)
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        self?.channel.invokeMethod("command", arguments: arguments)
+      }
+    }
   }
 
   private func bind(_ command: MPRemoteCommand, _ handler: @escaping (MPRemoteCommandEvent) -> Void) {
@@ -458,6 +465,14 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
   }
 
   private func notify() {
+    if Thread.isMainThread {
+      emitState()
+    } else {
+      DispatchQueue.main.async { [weak self] in self?.emitState() }
+    }
+  }
+
+  private func emitState() {
     let state = snapshot()
     guard state["active"] as? Bool != lastState["active"] as? Bool ||
           state["playing"] as? Bool != lastState["playing"] as? Bool ||

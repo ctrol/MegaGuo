@@ -43,6 +43,7 @@ type Downloader struct {
 	disableHLSAdFilter atomic.Bool
 	incognito          atomic.Value
 	bt                 btEngine
+	btMu               sync.Mutex
 	browserOnce        sync.Once
 	browser            *browserChannel
 }
@@ -312,9 +313,8 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	router := &proxyRouter{}
 	d := &Downloader{cfg: cfg, providerHosts: map[string]string{}, proxyRouter: router,
 		limiter: newRequestLimiter(3, 0), diagnostics: newDiagnosticLog(directory)}
-	if bt, btErr := newNativeBTEngine(cache); btErr == nil {
-		d.bt = bt
-	}
+	// BT 引擎改为首次使用时再创建：避免启动即打开种子数据目录/网络监听，
+	// 也避免后台挂起时持有不需要的文件句柄。
 	router.record = d.recordDiagnostic
 	transport := newCoreTransport(router.proxy, cfg.InsecureTLS)
 	cdn := newCDNTransport(transport, newDNSResolver(transport))
@@ -631,19 +631,20 @@ func nativeDispatch(input nativeInput) (any, error) {
 		}
 		return engine.resolveBT(ctx, input.URL, fileIndex)
 	case "btStatus":
-		if engine.downloader.bt == nil {
-			return nil, errBTUnsupported
-		}
-		status, ok := engine.downloader.bt.Status(input.Token)
+		status, ok := engine.downloader.BTStatus(input.Token)
 		if !ok {
+			if engine.downloader.loadedBT() == nil {
+				return nil, errBTUnsupported
+			}
 			return nil, errors.New("BT 任务不存在")
 		}
 		return status, nil
 	case "btCancel":
-		if engine.downloader.bt == nil {
+		client := engine.downloader.loadedBT()
+		if client == nil {
 			return nil, errBTUnsupported
 		}
-		return map[string]any{"ok": engine.downloader.bt.Cancel(input.Token)}, nil
+		return map[string]any{"ok": client.Cancel(input.Token)}, nil
 	case "checkUpdate":
 		return engine.checkUpdate(ctx, input.Version)
 	case "resolveUpdateDownload":

@@ -709,10 +709,14 @@ func (manager *nativeDownloads) refreshSwarmLocked() {
 
 func (manager *nativeDownloads) refreshJobSwarmLocked(id string, chapter Chapter) {
 	hash := manager.swarmHashes[id]
-	if hash == "" || manager.engine == nil || manager.engine.downloader == nil || manager.engine.downloader.bt == nil {
+	if hash == "" || manager.engine == nil || manager.engine.downloader == nil {
 		return
 	}
-	status, ok := manager.engine.downloader.bt.Status(hash)
+	client := manager.engine.downloader.loadedBT()
+	if client == nil {
+		return
+	}
+	status, ok := client.Status(hash)
 	if !ok {
 		return
 	}

@@ -189,6 +189,10 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	if browserChannelURL(input.URL) {
 		channel := d.browserChannel()
 		if !channel.status().Active {
+			// 会话未激活时先短暂等待 App 自动恢复，超时后再提示用户验证。
+			channel.waitActive(ctx, 6*time.Second)
+		}
+		if !channel.status().Active {
 			channel.needsVerify.Store(true)
 			return HTTPResponse{}, fmt.Errorf("%s HTTP 403：站点访问凭证已失效，请在「模块」中打开站点验证后重试", input.Label)
 		}

@@ -84,6 +84,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       _webDavSync = WebDavSyncController(store);
     }
     _loadSystemColor();
+    // 首帧后再恢复上次通过站点验证的浏览器会话，避免每次重新打开应用都要
+    // 进入模块重新验证。
+    Future<void>.delayed(
+      const Duration(milliseconds: 600),
+      () => unawaited(BrowserSession.instance.restore()),
+    );
   }
 
   @override
@@ -124,6 +130,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       _loadSystemColor();
       widget.repository.bundledUpdates.onResumed();
       _webDavSync?.onResumed();
+      unawaited(BrowserSession.instance.restore());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       _webDavSync?.onPaused();

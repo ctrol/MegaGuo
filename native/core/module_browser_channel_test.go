@@ -622,3 +622,23 @@ func TestBrowserChannelDispatchesDocumentBeforeImages(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserChannelWaitActiveWaitsForSessionRestore(t *testing.T) {
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(false)
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		channel.setActive(true)
+	}()
+	if !channel.waitActive(context.Background(), time.Second) {
+		t.Fatal("会话激活后等待应返回 true")
+	}
+	channel.setActive(false)
+	start := time.Now()
+	if channel.waitActive(context.Background(), 40*time.Millisecond) {
+		t.Fatal("会话未激活时等待应超时返回 false")
+	}
+	if time.Since(start) < 30*time.Millisecond {
+		t.Fatal("等待时间不应明显短于超时")
+	}
+}
