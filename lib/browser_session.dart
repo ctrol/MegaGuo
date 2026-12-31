@@ -197,7 +197,7 @@ final class BrowserSession {
     }
   }
 
-  static const _maxConcurrentFetches = 6;
+  static const _maxConcurrentFetches = 3;
 
   Future<void> _tick() async {
     if (_polling || !_active || controller == null) return;
@@ -254,12 +254,25 @@ final class BrowserSession {
           (document && !_sameOrigin(current, url))) {
         await _loadHome(web);
       }
+      final acceptHeader = headers.entries
+          .firstWhere(
+            (entry) => entry.key.toLowerCase() == 'accept',
+            orElse: () => const MapEntry('', ''),
+          )
+          .value
+          .toLowerCase();
+      // 同源图片优先走浏览器原生 <img> 加载并缩图回传：原生图片请求带完整
+      // Sec-Fetch-Dest: image 特征，比 fetch 更容易通过 Cloudflare，且缩图后
+      // base64 体积可控，避免大图跨 JSChannel 回传超时。
+      final imagePreview =
+          acceptHeader.contains('image/') && _sameOrigin(_home, url);
       final js = buildFetchScript(
         id: jsId,
         method: method,
         url: url,
         headers: headers,
         body: request['body'] as String? ?? '',
+        imagePreview: imagePreview,
       );
       await web.runJavaScript(js);
       final result = await completer.future.timeout(const Duration(seconds: 35));
@@ -280,15 +293,8 @@ final class BrowserSession {
           level: 'warning',
           event: 'browser.fetch',
         );
-        final accept = headers.entries
-            .firstWhere(
-              (entry) => entry.key.toLowerCase() == 'accept',
-              orElse: () => const MapEntry('', ''),
-            )
-            .value
-            .toLowerCase();
         // 单张图片被拒不代表整个浏览器会话失效，避免级联让后续目录请求退回普通 HTTP。
-        if (!accept.contains('image/')) {
+        if (!acceptHeader.contains('image/')) {
           String text = '';
           try {
             text = utf8.decode(base64Decode(body), allowMalformed: true);
@@ -339,6 +345,7 @@ final class BrowserSession {
     required String url,
     required Map<String, String> headers,
     required String body,
+    bool imagePreview = false,
   }) {
     const forbidden = {
       'cookie',
@@ -372,7 +379,48 @@ final class BrowserSession {
       'headers': safeHeaders,
       'body': body,
       'channel': _channelName,
+      'image': imagePreview,
     });
+    final imageScript = imagePreview
+        ? '''
+      if (cfg.method === 'GET') {
+        const imageBody = await new Promise((resolve) => {
+          let done = false;
+          const finish = (value) => { if (!done) { done = true; resolve(value); } };
+          const attempt = (left) => {
+            const img = new Image();
+            img.onload = () => {
+              try {
+                const side = Math.max(img.naturalWidth || 1, img.naturalHeight || 1);
+                const scale = Math.min(1, 480 / side);
+                const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+                const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+                finish(String(canvas.toDataURL('image/jpeg', 0.85).split(',')[1] || ''));
+              } catch (_) { finish(''); }
+            };
+            img.onerror = () => {
+              if (left > 0) setTimeout(() => attempt(left - 1), 300);
+              else finish('');
+            };
+            img.src = cfg.url;
+          };
+          attempt(1);
+        });
+        if (imageBody) {
+          window[cfg.channel].postMessage(JSON.stringify({
+            id: cfg.id, status: 200,
+            headers: {'Content-Type': 'image/jpeg'},
+            body: imageBody, url: cfg.url
+          }));
+          return;
+        }
+      }
+'''
+        : '';
     // 同步返回普通字符串，异步 fetch 结果通过 JavaScriptChannel 回传，
     // 避免 WKWebView 无法序列化 Promise 导致 FWFEvaluateJavaScriptError。
     return '''
@@ -387,7 +435,7 @@ final class BrowserSession {
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         init.body = bytes;
       }
-      const res = await fetch(cfg.url, init);
+$imageScript      const res = await fetch(cfg.url, init);
       const buf = new Uint8Array(await res.arrayBuffer());
       let raw = '';
       for (let i = 0; i < buf.length; i += 0x8000) {

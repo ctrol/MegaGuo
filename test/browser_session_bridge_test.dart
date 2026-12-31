@@ -63,4 +63,29 @@ void main() {
     expect(script, isNot(contains('Referer')));
     expect(script, contains('image/webp,image/jpeg'));
   });
+
+  test('同源图片预览走原生 img 加载并缩图回传', () {
+    final script = BrowserSession.buildFetchScript(
+      id: 'js-5',
+      method: 'GET',
+      url: 'https://www.seedhub.cc/uploads/poster.jpg',
+      headers: const {'Accept': 'image/webp,image/jpeg'},
+      body: '',
+      imagePreview: true,
+    );
+    expect(script, contains('"image":true'));
+    expect(script, contains('new Image()'));
+    expect(script, contains("toDataURL('image/jpeg', 0.85)"));
+    expect(script, contains('const res = await fetch(cfg.url, init)'));
+
+    final plain = BrowserSession.buildFetchScript(
+      id: 'js-6',
+      method: 'GET',
+      url: 'https://www.seedhub.cc/',
+      headers: const {'Accept': 'text/html'},
+      body: '',
+    );
+    expect(plain, contains('"image":false'));
+    expect(plain, isNot(contains('new Image()')));
+  });
 }
