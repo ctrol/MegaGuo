@@ -23,7 +23,9 @@ final class BrowserSession {
   final visible = ValueNotifier<bool>(false);
   WebViewController? controller;
   Timer? _poll;
-  bool _polling = false;
+  bool _draining = false;
+  bool _foreground = true;
+  int _inflight = 0;
   bool _active = false;
   String _label = 'SeedHub';
   String _home = 'https://www.seedhub.cc/';
@@ -99,6 +101,31 @@ final class BrowserSession {
 
   void hide() => visible.value = false;
 
+  /// 应用进入后台（尤其开启后台播放保活）时暂停浏览器请求轮询，
+  /// 避免后台持续执行 WebView JS 与跨桥调用推高内存、被系统终止。
+  void setForeground(bool foreground) {
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    if (!foreground) {
+      _poll?.cancel();
+      _poll = null;
+    } else if (_active && controller != null && _poll == null) {
+      _poll = Timer.periodic(
+        const Duration(milliseconds: 180),
+        (_) => _drain(),
+      );
+      unawaited(_drain());
+    }
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = null;
+    if (!_foreground) return;
+    _poll = Timer.periodic(const Duration(milliseconds: 180), (_) => _drain());
+    unawaited(_drain());
+  }
+
   Future<void>? _homeLoading;
 
   Future<void> _loadHome(WebViewController web) {
@@ -158,8 +185,7 @@ final class BrowserSession {
     controller = web;
     await _native.browserChannelStatus(command: 'enable');
     _active = true;
-    _poll?.cancel();
-    _poll = Timer.periodic(const Duration(milliseconds: 180), (_) => _tick());
+    _startPolling();
   }
 
   /// 尝试通过重新加载站点首页让浏览器自动续期访问凭证（Cookie）。
@@ -215,37 +241,36 @@ final class BrowserSession {
     }
   }
 
-  static const _maxConcurrentFetches = 3;
+  static const _maxConcurrentFetches = 4;
 
-  Future<void> _tick() async {
-    if (_polling || !_active || controller == null) return;
-    _polling = true;
+  /// 持续填补空闲并发槽位：每完成一个请求立刻向宿主领取下一个待处理请求。
+  /// 这样批量封面请求不会一次性全部出队排长队，领先请求也不会阻塞队列。
+  Future<void> _drain() async {
+    if (_draining || !_active || !_foreground || controller == null) return;
+    _draining = true;
     try {
-      final requests = await _native.browserFetchPending();
-      // 滑动并发窗口：一张慢图不会阻塞后面已排队的其他封面，避免站点
-      // 响应慢时整批请求一起超时。
-      var next = 0;
-      final running = <Completer<void>>[];
-      while (running.isNotEmpty || next < requests.length) {
-        if (!_active || controller == null) break;
-        while (running.length < _maxConcurrentFetches && next < requests.length) {
-          final request = requests[next++];
-          final done = Completer<void>();
-          running.add(done);
+      while (_active &&
+          _foreground &&
+          controller != null &&
+          _inflight < _maxConcurrentFetches) {
+        final need = _maxConcurrentFetches - _inflight;
+        final requests = await _native.browserFetchPending(limit: need);
+        if (requests.isEmpty) break;
+        for (final request in requests) {
+          if (!_active || !_foreground || controller == null) break;
+          _inflight++;
           unawaited(
             _execute(request).catchError((_) {}).whenComplete(() {
-              if (!done.isCompleted) done.complete();
+              _inflight--;
+              if (_active && _foreground) unawaited(_drain());
             }),
           );
         }
-        if (running.isEmpty) break;
-        await Future.any(running.map((item) => item.future));
-        running.removeWhere((item) => item.isCompleted);
       }
     } catch (_) {
       // 下一次轮询会继续处理未完成的请求。
     } finally {
-      _polling = false;
+      _draining = false;
     }
   }
 
@@ -336,11 +361,13 @@ final class BrowserSession {
               text.toLowerCase().contains('just a moment') ||
               text.contains('请稍候')) {
             // Cloudflare 常会在重新加载首页时自动续期访问凭证；先尝试无感恢复，
-            // 只有确实需要人工交互时才提示用户重新验证。
-            final recovered = await _refreshSession(web);
-            if (!recovered) {
-              detach();
-              _notify(tr('{0} 访问凭证已失效，请重新完成站点验证', [_label]));
+            // 只有确实需要人工交互时才提示用户重新验证。应用在后台时不做重载。
+            if (_foreground) {
+              final recovered = await _refreshSession(web);
+              if (!recovered) {
+                detach();
+                _notify(tr('{0} 访问凭证已失效，请重新完成站点验证', [_label]));
+              }
             }
           }
         }
@@ -428,7 +455,7 @@ final class BrowserSession {
             timer = setTimeout(() => {
               if (left > 0) setTimeout(() => attempt(left - 1), 200);
               else finish('');
-            }, 10000);
+            }, 8000);
             img.onload = () => {
               try {
                 const side = Math.max(img.naturalWidth || 1, img.naturalHeight || 1);

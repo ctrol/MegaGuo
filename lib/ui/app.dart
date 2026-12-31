@@ -116,6 +116,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _backgroundPlayback.syncAppLifecycle(state);
+    BrowserSession.instance.setForeground(
+      state == AppLifecycleState.resumed ||
+          state == AppLifecycleState.inactive,
+    );
     if (state == AppLifecycleState.resumed) {
       _loadSystemColor();
       widget.repository.bundledUpdates.onResumed();

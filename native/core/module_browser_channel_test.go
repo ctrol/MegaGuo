@@ -176,10 +176,10 @@ func TestBrowserChannelFollowsModuleDescriptor(t *testing.T) {
 
 func TestBrowserChannelNormalizesMethod(t *testing.T) {
 	cases := map[string]string{
-		"":                "GET",
-		"   ":             "GET",
-		"get":             "GET",
-		" post ":          "POST",
+		"":                 "GET",
+		"   ":              "GET",
+		"get":              "GET",
+		" post ":           "POST",
 		"GET\r\nX-Evil: 1": "GET",
 		"中文":               "GET",
 	}
@@ -441,5 +441,100 @@ func TestBrowserChannelImageChallengeKeepsSession(t *testing.T) {
 	status := channel.status()
 	if !status.Active || !status.NeedsVerification {
 		t.Fatalf("图片挑战不应停用整个会话: %+v", status)
+	}
+}
+
+func TestBrowserChannelPendingRequestsRespectsWindow(t *testing.T) {
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	const count = 4
+	done := make(chan error, count)
+	for i := 0; i < count; i++ {
+		go func() {
+			_, _, err := channel.roundTripOnce(context.Background(), HTTPRequest{
+				Method: "GET", URL: "https://www.seedhub.cc/uploads/poster.jpg",
+			})
+			done <- err
+		}()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		channel.mu.Lock()
+		pending := len(channel.pending)
+		channel.mu.Unlock()
+		if pending == count {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	first := channel.pendingRequestsLimit(2)
+	if len(first) != 2 {
+		t.Fatalf("窗口上限 2 应返回 2 个请求，实际 %d", len(first))
+	}
+	second := channel.pendingRequestsLimit(2)
+	if len(second) != 2 {
+		t.Fatalf("剩余 2 个请求应被派发，实际 %d", len(second))
+	}
+	if again := channel.pendingRequestsLimit(2); len(again) != 0 {
+		t.Fatalf("已派发请求不应重复返回，实际 %d", len(again))
+	}
+	for _, req := range append(first, second...) {
+		channel.complete(req.ID, browserChannelResult{
+			Status: 200,
+			Body:   base64.StdEncoding.EncodeToString([]byte("ok")),
+			URL:    req.URL,
+		})
+	}
+	for i := 0; i < count; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("窗口内请求应成功完成: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("等待窗口内请求完成超时")
+		}
+	}
+}
+
+func TestBrowserChannelQueueWaitDoesNotConsumeTimeout(t *testing.T) {
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := channel.roundTripOnce(context.Background(), HTTPRequest{
+			Method: "GET", URL: "https://www.seedhub.cc/uploads/slow.jpg",
+			Timeout: 80 * time.Millisecond,
+		})
+		done <- err
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		channel.mu.Lock()
+		pending := len(channel.pending)
+		channel.mu.Unlock()
+		if pending == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// 故意让请求在队列里等待超过单次请求超时时间，再由浏览器派发。
+	time.Sleep(180 * time.Millisecond)
+	requests := channel.pendingRequestsLimit(1)
+	if len(requests) != 1 {
+		t.Fatalf("等待派发的请求应仍在队列中，实际 %d", len(requests))
+	}
+	channel.complete(requests[0].ID, browserChannelResult{
+		Status: 200,
+		Body:   base64.StdEncoding.EncodeToString([]byte("ok")),
+		URL:    requests[0].URL,
+	})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("排队时间不应计入请求超时: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("等待排队请求完成超时")
 	}
 }

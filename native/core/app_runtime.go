@@ -104,6 +104,7 @@ type nativeInput struct {
 	Index           int                     `json:"index"`
 	FileIndex       int                     `json:"fileIndex"`
 	Quality         int                     `json:"quality"`
+	Limit           int                     `json:"limit"`
 	QueueManaged    bool                    `json:"queueManaged,omitempty"`
 	Session         string                  `json:"session"`
 	Sequence        int64                   `json:"sequence"`
@@ -532,6 +533,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]int64{"bytes": engine.cacheBytes()}, nil
 	case "clearCache":
 		return true, engine.clearCache()
+	case "trimMemory":
+		public := engine.clearMemoryCaches()
+		return true, public
 	case "deleteAllData":
 		leftover, err := engine.deleteAllData()
 		return map[string]any{"leftover": leftover}, err
@@ -551,7 +555,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 		}
 		return channel.status(), nil
 	case "browserFetchPending":
-		return map[string]any{"requests": engine.downloader.browserChannel().pendingRequests()}, nil
+		limit := input.Limit
+		if limit <= 0 {
+			limit = 4
+		}
+		return map[string]any{"requests": engine.downloader.browserChannel().pendingRequestsLimit(limit)}, nil
 	case "browserFetchComplete":
 		ok := engine.downloader.browserChannel().complete(input.JobID, input.BrowserResult)
 		return map[string]bool{"ok": ok}, nil

@@ -32,7 +32,7 @@ import 'windows_data_migration.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   DiaryService.installErrorHandlers();
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
   if (Platform.isMacOS || Platform.isLinux) {
     AppLifecycleListener(
       onExitRequested: () async {
@@ -149,12 +149,30 @@ class _AppBootstrapState extends State<AppBootstrap>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppDevice.installHandler();
+    AppDevice.onMemoryWarning = _handleMemoryWarning;
     _initialize();
+  }
+
+  void _handleMemoryWarning() {
+    DiaryService.add(
+      '[Memory] 系统内存警告，已释放图片与原生内存缓存',
+      level: 'warning',
+      event: 'memory.warning',
+    );
+    // 系统内存告警时释放全部可重建的图片缓存与 Go 内存缓存，降低被后台终止的概率。
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+    unawaited(repository.trimMemory().catchError((Object _) {}));
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (AppDevice.onMemoryWarning == _handleMemoryWarning) {
+      AppDevice.onMemoryWarning = null;
+    }
     store?.removeListener(_privacyChanged);
     store?.dispose();
     super.dispose();
@@ -167,6 +185,9 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(DiaryService.flush());
+      // 进入后台前丢弃非活跃窗口的位图缓存（当前可见图片仍保留），减少挂起/后台播放期间常驻内存。
+      PaintingBinding.instance.imageCache.clear();
+      unawaited(repository.trimMemory().catchError((Object _) {}));
     }
     if (state == AppLifecycleState.resumed) {
       if (Platform.isWindows) unawaited(AppDevice.refreshWindowsAnimations());

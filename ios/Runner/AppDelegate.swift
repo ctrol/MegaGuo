@@ -12,6 +12,8 @@ import MediaPlayer
   private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
   private var mediaControls: MediaControls?
   private var airPlay: AirPlayController?
+  private var deviceChannel: FlutterMethodChannel?
+  private var memoryWarningObserver: NSObjectProtocol?
 
   private var keyWindow: UIWindow? {
     UIApplication.shared.connectedScenes
@@ -43,6 +45,7 @@ import MediaPlayer
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())
+      deviceChannel = channel
       channel.setMethodCallHandler { call, result in
         if AppleDiagnostics.handle(call, result: result, channel: channel) { return }
         if call.method == "battery" {
@@ -107,6 +110,15 @@ import MediaPlayer
         result(["http": http, "https": https.isEmpty ? http : https,
                 "bypass": settings["ExceptionsList"] as? [String] ?? [],
                 "pac": (settings["ProxyAutoConfigEnable"] as? NSNumber)?.boolValue == true])
+      }
+    }
+    if memoryWarningObserver == nil {
+      memoryWarningObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        self?.deviceChannel?.invokeMethod("memoryWarning", arguments: nil)
       }
     }
   }

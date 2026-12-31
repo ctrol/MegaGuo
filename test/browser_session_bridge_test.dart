@@ -76,7 +76,7 @@ void main() {
     expect(script, contains('"image":true'));
     expect(script, contains('new Image()'));
     expect(script, contains("toDataURL('image/jpeg', 0.85)"));
-    expect(script, contains('}, 10000)'));
+    expect(script, contains('}, 8000)'));
     expect(script, contains('const res = await fetch(cfg.url, init)'));
 
     final plain = BrowserSession.buildFetchScript(

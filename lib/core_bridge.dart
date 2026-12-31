@@ -312,6 +312,7 @@ abstract class AppRepository {
   Future<int> workLease(String id, String command) async => 0;
   Future<int> cacheBytes() async => 0;
   Future<void> clearCache() async => throw AppFailure(tr('当前环境不支持清理缓存'));
+  Future<void> trimMemory() async {}
   Future<List<String>> deleteAllData() async =>
       throw AppFailure(tr('当前环境不支持删除数据'));
   bool get supportsDownloads => false;
@@ -770,6 +771,13 @@ class NativeRepository extends AppRepository {
     await _call({'action': 'clearCache'});
     _coverPaths.clear();
     _memoryCovers.clear();
+    _coverInflight.clear();
+  }
+
+  @override
+  Future<void> trimMemory() async {
+    _coverInflight.clear();
+    await _call({'action': 'trimMemory'});
   }
 
   @override
@@ -1025,6 +1033,7 @@ class NativeRepository extends AppRepository {
     'browserChannel',
     'browserFetchPending',
     'browserFetchComplete',
+    'trimMemory',
   };
   static const _unrestrictedCastCommands = {'stop', 'active'};
   static const _unrestrictedLanCommands = {
@@ -1136,8 +1145,11 @@ class NativeRepository extends AppRepository {
     'command': ?command,
   });
 
-  Future<List<Map<String, dynamic>>> browserFetchPending() async {
-    final result = await _call({'action': 'browserFetchPending'});
+  Future<List<Map<String, dynamic>>> browserFetchPending({int limit = 0}) async {
+    final result = await _call({
+      'action': 'browserFetchPending',
+      if (limit > 0) 'limit': limit,
+    });
     final raw = result['requests'];
     if (raw is! List) return const [];
     return raw.whereType<Map<String, dynamic>>().toList();

@@ -26,6 +26,7 @@ type browserChannel struct {
 type browserChannelJob struct {
 	request    browserChannelRequest
 	done       chan browserChannelResult
+	ready      chan struct{}
 	dispatched bool
 }
 
@@ -192,6 +193,12 @@ func (channel *browserChannel) shouldRoute(rawURL string) bool {
 }
 
 func (channel *browserChannel) pendingRequests() []browserChannelRequest {
+	return channel.pendingRequestsLimit(0)
+}
+
+// pendingRequestsLimit 只派发窗口内尚未派发的请求。调用方按需拉取（如 App 侧
+// 同时只跑 4 个封面），避免一次性把整批封面取走、排队等待时间吃掉请求超时。
+func (channel *browserChannel) pendingRequestsLimit(limit int) []browserChannelRequest {
 	channel.mu.Lock()
 	defer channel.mu.Unlock()
 	result := make([]browserChannelRequest, 0, len(channel.pending))
@@ -199,7 +206,13 @@ func (channel *browserChannel) pendingRequests() []browserChannelRequest {
 		if job.dispatched {
 			continue
 		}
+		if limit > 0 && len(result) >= limit {
+			break
+		}
 		job.dispatched = true
+		if job.ready != nil {
+			close(job.ready)
+		}
 		result = append(result, job.request)
 	}
 	return result
@@ -260,7 +273,8 @@ func (channel *browserChannel) roundTripOnce(ctx context.Context, input HTTPRequ
 			Body:     base64.StdEncoding.EncodeToString(input.Body),
 			Document: isBrowserDocumentRequest(input),
 		},
-		done: make(chan browserChannelResult, 1),
+		done:  make(chan browserChannelResult, 1),
+		ready: make(chan struct{}),
 	}
 	channel.pending[id] = job
 	channel.mu.Unlock()
@@ -268,6 +282,16 @@ func (channel *browserChannel) roundTripOnce(ctx context.Context, input HTTPRequ
 	timeout := input.Timeout
 	if timeout <= 0 || timeout > 45*time.Second {
 		timeout = 45 * time.Second
+	}
+	// 排队等待浏览器领取的时间不计入单次请求超时：加载更多时封面请求会成批
+	// 入队，若从入队就开始计时，排在后面的封面还没执行就已超时，表现为后续封面空白。
+	select {
+	case <-job.ready:
+	case <-ctx.Done():
+		channel.mu.Lock()
+		delete(channel.pending, id)
+		channel.mu.Unlock()
+		return HTTPResponse{}, true, ctx.Err()
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
