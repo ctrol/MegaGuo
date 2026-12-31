@@ -471,7 +471,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                           ? tr('打开浏览器验证')
                           : tr('重试'),
                       onAction: BrowserSession.isVerificationError(feed.error)
-                          ? () => BrowserSession.instance.show()
+                          ? () => BrowserSession.instance.show(sourceId: sourceId)
                           : () => feed.reload(force: true),
                     )
                   : StatusView(

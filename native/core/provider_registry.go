@@ -76,6 +76,7 @@ type SourceDescriptor struct {
 	KeepDetailEpisodes bool
 	ContinuousFeed     bool
 	BrowserFingerprint bool
+	BrowserSession     bool
 	ValidCategory      func(category string) bool
 	Rankings           []RankingBoard
 	SearchCategories   []Category

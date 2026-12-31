@@ -405,7 +405,7 @@ class _RankingsPageState extends State<RankingsPage> {
                               onAction: BrowserSession.isVerificationError(
                                 feed.error,
                               )
-                              ? () => BrowserSession.instance.show()
+                              ? () => BrowserSession.instance.show(sourceId: _sourceId)
                               : () => feed.reload(force: true),
                             )
                           : StatusView(

@@ -785,7 +785,7 @@ class ExplorePageState extends State<ExplorePage> {
     final items = explore.itemsIn(tab);
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     if (feed.items.isEmpty) {
-      final status = _status(feed, inset);
+      final status = _status(feed, inset, explore.source?.id);
       return _ExploreContent(
         status: phone
             ? Padding(
@@ -822,7 +822,7 @@ class ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  Widget _status(DramaFeed feed, double inset) {
+  Widget _status(DramaFeed feed, double inset, String? sourceId) {
     if (feed.loading) {
       final desktop = AppScope.formFactorOf(context) == FormFactor.window;
       return DramaGridSkeleton(
@@ -839,7 +839,7 @@ class ExplorePageState extends State<ExplorePage> {
         icon: Icons.cloud_off_rounded,
         action: verify ? tr('打开浏览器验证') : tr('重试'),
         onAction: verify
-            ? () => BrowserSession.instance.show()
+            ? () => BrowserSession.instance.show(sourceId: sourceId)
             : () => feed.reload(force: true),
       );
     }

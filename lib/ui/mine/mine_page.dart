@@ -1,10 +1,7 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
-import '../../browser_session.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
@@ -97,28 +94,12 @@ class MinePage extends StatelessWidget {
           onTap: () => _openModules(context),
         ),
       SettingsTile(
-        icon: Icons.web_asset_outlined,
-        title: tr('SeedHub 浏览器验证'),
-        subtitle: tr('完成一次验证后启用 SeedHub 站点'),
-        onTap: () => _openSiteVerification(context),
-      ),
-      SettingsTile(
         icon: Icons.settings_outlined,
         title: tr('设置'),
         onTap: () => _openSettings(context),
       ),
     ],
   );
-
-  void _openSiteVerification(BuildContext context) {
-    BrowserSession.instance.setMessageHandler((message) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
-      );
-    });
-    unawaited(BrowserSession.instance.show());
-  }
 
   Widget _poster(
     BuildContext context,

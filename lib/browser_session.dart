@@ -6,15 +6,17 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'app_language.dart';
 import 'core_bridge.dart';
+import 'source_modules.dart';
 
-/// 为 SeedHub 这类启用 Cloudflare 浏览器校验的站点提供内置浏览器会话。
-/// 用户完成一次人机验证后，模块请求由同一个 WebView 发出（同源 Cookie、
+/// 为需要真实浏览器校验的模块（例如启用 Cloudflare 的站点）提供内置浏览器会话。
+/// 用户完成一次人机验证后，模块请求由同一个 WebView 同源发出（Cookie、
 /// User-Agent 与 TLS 指纹一致），再把响应回传给 Go 模块宿主解析。
+/// 模块只需在 manifest 中声明 "browserSession": true 即可获得该能力。
 final class BrowserSession {
   BrowserSession._();
   static final BrowserSession instance = BrowserSession._();
 
-  static const _home = 'https://www.seedhub.cc/';
+  static const _channelName = 'ModuleBrowserBridge';
   static final _native = NativeRepository();
 
   final visible = ValueNotifier<bool>(false);
@@ -22,9 +24,15 @@ final class BrowserSession {
   Timer? _poll;
   bool _polling = false;
   bool _active = false;
+  String _label = 'SeedHub';
+  String _home = 'https://www.seedhub.cc/';
+  final Map<String, Completer<Map<String, dynamic>>> _waiting = {};
+  Completer<void>? _loadCompleter;
+  int _sequence = 0;
   void Function(String message)? _onMessage;
 
   bool get active => _active;
+  String get label => _label;
 
   static bool isVerificationError(String message) =>
       message.contains('站点要求浏览器验证') ||
@@ -38,41 +46,88 @@ final class BrowserSession {
   Future<Map<String, dynamic>> status({String? command}) =>
       _native.browserChannelStatus(command: command);
 
-  Future<void> show() async {
+  Future<SourceModule?> _resolveModule({
+    SourceModule? module,
+    String? sourceId,
+  }) async {
+    if (module != null) return module;
+    List<SourceModule> modules;
+    try {
+      modules = await _native.modules();
+    } catch (_) {
+      return null;
+    }
+    for (final item in modules) {
+      if (item.browserSession &&
+          (sourceId == null || sourceId.isEmpty || item.id == sourceId)) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  Future<bool> show({SourceModule? module, String? sourceId}) async {
+    final resolved = await _resolveModule(module: module, sourceId: sourceId);
+    if (resolved == null) return false;
+    _label = resolved.name;
+    final host = resolved.hosts
+        .map((item) => item.replaceFirst(RegExp(r'^\.'), '').trim())
+        .firstWhere((item) => item.isNotEmpty, orElse: () => 'www.seedhub.cc');
+    final nextHome = 'https://$host/';
+    if (_home != nextHome) {
+      _home = nextHome;
+      controller = null;
+      detach();
+    }
     final created = controller == null;
     controller ??= _createController();
     visible.value = true;
-    if (created) return;
+    if (created) return true;
     try {
       final current = await controller!.currentUrl();
-      if (current == null || !current.contains('seedhub.cc')) {
-        await controller!.loadRequest(Uri.parse(_home));
+      if (current == null || !_sameOrigin(current, _home)) {
+        await _loadHome(controller!);
       }
     } catch (_) {
-      await controller!.loadRequest(Uri.parse(_home));
+      await _loadHome(controller!);
     }
+    return true;
   }
 
   void hide() => visible.value = false;
 
+  Future<void> _loadHome(WebViewController web) async {
+    final waiter = Completer<void>();
+    _loadCompleter = waiter;
+    await web.loadRequest(Uri.parse(_home));
+    await waiter.future.timeout(
+      const Duration(seconds: 25),
+      onTimeout: () => _loadCompleter = null,
+    );
+  }
+
   WebViewController _createController() {
     final web = WebViewController();
     web.setJavaScriptMode(JavaScriptMode.unrestricted);
+    web.addJavaScriptChannel(
+      _channelName,
+      onMessageReceived: (message) => _handleBridgeMessage(message.message),
+    );
     web.setNavigationDelegate(
       NavigationDelegate(
         onPageFinished: (url) async {
-          final uri = Uri.tryParse(url);
-          if (!(uri?.host.toLowerCase().endsWith('seedhub.cc') ?? false)) {
-            return;
-          }
-          final title = await web
-              .runJavaScriptReturningResult('document.title')
-              .catchError((_) => '""');
-          final text = _decodeString(title).toLowerCase();
-          if (text.contains('just a moment') || text.contains('请稍候')) {
+          final title = _decodeString(
+            await web
+                .runJavaScriptReturningResult('document.title')
+                .catchError((_) => '""'),
+          ).toLowerCase();
+          if (title.contains('just a moment') || title.contains('请稍候')) {
             return;
           }
           await attach(web);
+          final waiter = _loadCompleter;
+          _loadCompleter = null;
+          if (waiter != null && !waiter.isCompleted) waiter.complete();
         },
       ),
     );
@@ -98,6 +153,12 @@ final class BrowserSession {
     _poll?.cancel();
     _poll = null;
     _active = false;
+    for (final entry in _waiting.values) {
+      if (!entry.isCompleted) {
+        entry.completeError('浏览器会话已断开');
+      }
+    }
+    _waiting.clear();
     _native.browserChannelStatus(command: 'disable').catchError((_) {
       return <String, dynamic>{};
     });
@@ -111,6 +172,17 @@ final class BrowserSession {
       return _decodeString(raw);
     } catch (_) {
       return '';
+    }
+  }
+
+  void _handleBridgeMessage(String raw) {
+    final decoded = _decodeResult(raw);
+    if (decoded == null) return;
+    final id = decoded['id'] as String?;
+    if (id == null) return;
+    final completer = _waiting.remove(id);
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(decoded);
     }
   }
 
@@ -150,26 +222,30 @@ final class BrowserSession {
         }
       }
     }
-    final js = _buildFetchScript(
-      method: method,
-      url: url,
-      headers: headers,
-      body: request['body'] as String? ?? '',
-    );
+    final jsId = 'js-${++_sequence}';
+    final completer = Completer<Map<String, dynamic>>();
+    _waiting[jsId] = completer;
     try {
-      final raw = await web.runJavaScriptReturningResult(js);
-      final result = _decodeResult(raw);
-      if (result == null) {
-        await _native.browserFetchComplete(id, {'error': '浏览器响应解析失败'});
-        return;
+      final current = await web.currentUrl().catchError((_) => null);
+      if (current == null || !_sameOrigin(current, url)) {
+        await _loadHome(web);
       }
+      final js = buildFetchScript(
+        id: jsId,
+        method: method,
+        url: url,
+        headers: headers,
+        body: request['body'] as String? ?? '',
+      );
+      await web.runJavaScript(js);
+      final result = await completer.future.timeout(const Duration(seconds: 35));
       final status = (result['status'] as num?)?.toInt() ?? 0;
-      final headers = <String, List<String>>{};
+      final responseHeaders = <String, List<String>>{};
       final rawHeaders = result['headers'];
       if (rawHeaders is Map) {
         for (final entry in rawHeaders.entries) {
           if (entry.key is String && entry.value is String) {
-            headers[entry.key as String] = [entry.value as String];
+            responseHeaders[entry.key as String] = [entry.value as String];
           }
         }
       }
@@ -182,22 +258,33 @@ final class BrowserSession {
         if (text.toLowerCase().contains('just a moment') ||
             text.contains('请稍候')) {
           detach();
-          _notify(tr('SeedHub 验证已过期，请重新完成浏览器验证'));
+          _notify(tr('{0} 验证已过期，请重新完成浏览器验证', [_label]));
         }
       }
       await _native.browserFetchComplete(id, {
         'status': status,
-        'headers': headers,
+        'headers': responseHeaders,
         'body': body,
         'url': result['url'] is String ? result['url'] : url,
         if (result['error'] is String) 'error': result['error'],
       });
     } catch (error) {
       await _native.browserFetchComplete(id, {'error': '$error'});
+    } finally {
+      _waiting.remove(jsId);
     }
   }
 
-  static String _buildFetchScript({
+  static bool _sameOrigin(String current, String target) {
+    final a = Uri.tryParse(current);
+    final b = Uri.tryParse(target);
+    if (a == null || b == null) return false;
+    return a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
+        a.host.toLowerCase() == b.host.toLowerCase();
+  }
+
+  static String buildFetchScript({
+    required String id,
     required String method,
     required String url,
     required Map<String, String> headers,
@@ -218,34 +305,46 @@ final class BrowserSession {
           entry.key: entry.value,
     };
     final config = jsonEncode({
+      'id': id,
       'method': method,
       'url': url,
       'headers': safeHeaders,
       'body': body,
+      'channel': _channelName,
     });
+    // 同步返回普通字符串，异步 fetch 结果通过 JavaScriptChannel 回传，
+    // 避免 WKWebView 无法序列化 Promise 导致 FWFEvaluateJavaScriptError。
     return '''
-(async () => {
+(function () {
   const cfg = $config;
-  try {
-    const init = { method: cfg.method, credentials: 'same-origin', headers: cfg.headers };
-    if (cfg.body && cfg.method !== 'GET' && cfg.method !== 'HEAD') {
-      const bin = atob(cfg.body);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      init.body = bytes;
+  (async () => {
+    try {
+      const init = { method: cfg.method, credentials: 'same-origin', headers: cfg.headers };
+      if (cfg.body && cfg.method !== 'GET' && cfg.method !== 'HEAD') {
+        const bin = atob(cfg.body);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        init.body = bytes;
+      }
+      const res = await fetch(cfg.url, init);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      let raw = '';
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        raw += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      }
+      const outHeaders = {};
+      res.headers.forEach((value, key) => { outHeaders[key] = value; });
+      window[cfg.channel].postMessage(JSON.stringify({
+        id: cfg.id, status: res.status, headers: outHeaders,
+        body: btoa(raw), url: res.url
+      }));
+    } catch (err) {
+      try {
+        window[cfg.channel].postMessage(JSON.stringify({ id: cfg.id, error: String(err) }));
+      } catch (_) {}
     }
-    const res = await fetch(cfg.url, init);
-    const buf = new Uint8Array(await res.arrayBuffer());
-    let raw = '';
-    for (let i = 0; i < buf.length; i += 0x8000) {
-      raw += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
-    }
-    const outHeaders = {};
-    res.headers.forEach((value, key) => { outHeaders[key] = value; });
-    return JSON.stringify({ status: res.status, headers: outHeaders, body: btoa(raw), url: res.url });
-  } catch (err) {
-    return JSON.stringify({ error: String(err) });
-  }
+  })();
+  return 'ok';
 })()
 ''';
   }
@@ -277,8 +376,8 @@ final class BrowserSession {
 
   /// 顶层常驻覆盖层：验证时显示完整 WebView，隐藏后以 1x1 透明视图保活会话。
   static Widget overlay({required Widget child}) => _BrowserSessionOverlay(
-    child: child,
-  );
+        child: child,
+      );
 }
 
 class _BrowserSessionOverlay extends StatelessWidget {
@@ -297,7 +396,7 @@ class _BrowserSessionOverlay extends StatelessWidget {
           children: [
             child,
             if (shown)
-              _VerificationSheet(controller: controller)
+              _VerificationSheet(controller: controller, label: session.label)
             else
               Positioned(
                 width: 1,
@@ -317,15 +416,16 @@ class _BrowserSessionOverlay extends StatelessWidget {
 }
 
 class _VerificationSheet extends StatelessWidget {
-  const _VerificationSheet({required this.controller});
+  const _VerificationSheet({required this.controller, required this.label});
   final WebViewController controller;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr('SeedHub 浏览器验证')),
+        title: Text(tr('{0} 浏览器验证', [label])),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => BrowserSession.instance.hide(),
@@ -344,9 +444,7 @@ class _VerificationSheet extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             color: colors.surfaceContainerLow,
             child: Text(
-              tr(
-                '完成一次浏览器验证后点“完成”返回，SeedHub 的分类、详情与下载将自动沿用本次会话',
-              ),
+              tr('完成一次浏览器验证后点“完成”返回，{0} 的分类、详情与下载将自动沿用本次会话', [label]),
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
             ),
           ),

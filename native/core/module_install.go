@@ -38,19 +38,20 @@ type nativeModuleDynamicHosts struct {
 }
 
 type nativeModuleInfo struct {
-	ID           string                    `json:"id"`
-	Name         string                    `json:"name"`
-	Version      string                    `json:"version"`
-	Description  string                    `json:"description"`
-	API          int                       `json:"api,omitempty"`
-	Hosts        []string                  `json:"hosts"`
-	DynamicHosts *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
-	Capabilities []string                  `json:"capabilities"`
-	Adult        bool                      `json:"adult"`
-	Installed    bool                      `json:"installed"`
-	Previous     string                    `json:"previous,omitempty"`
-	Token        string                    `json:"token,omitempty"`
-	Error        string                    `json:"error,omitempty"`
+	ID             string                    `json:"id"`
+	Name           string                    `json:"name"`
+	Version        string                    `json:"version"`
+	Description    string                    `json:"description"`
+	API            int                       `json:"api,omitempty"`
+	Hosts          []string                  `json:"hosts"`
+	DynamicHosts   *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
+	Capabilities   []string                  `json:"capabilities"`
+	BrowserSession bool                      `json:"browserSession,omitempty"`
+	Adult          bool                      `json:"adult"`
+	Installed      bool                      `json:"installed"`
+	Previous       string                    `json:"previous,omitempty"`
+	Token          string                    `json:"token,omitempty"`
+	Error          string                    `json:"error,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -65,15 +66,16 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		}
 	}
 	return nativeModuleInfo{
-		ID:           manifest.ID,
-		Name:         manifest.Name,
-		Version:      manifest.Version,
-		Description:  manifest.Description,
-		API:          manifest.API,
-		Hosts:        manifest.Hosts,
-		DynamicHosts: dynamic,
-		Capabilities: manifest.Capabilities,
-		Adult:        *manifest.Adult,
+		ID:             manifest.ID,
+		Name:           manifest.Name,
+		Version:        manifest.Version,
+		Description:    manifest.Description,
+		API:            manifest.API,
+		Hosts:          manifest.Hosts,
+		DynamicHosts:   dynamic,
+		Capabilities:   manifest.Capabilities,
+		BrowserSession: manifest.BrowserSession,
+		Adult:          *manifest.Adult,
 	}
 }
 

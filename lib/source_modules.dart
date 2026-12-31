@@ -43,6 +43,7 @@ class SourceModule {
     this.hosts = const [],
     this.dynamicHosts,
     this.capabilities = const [],
+    this.browserSession = false,
     this.adult = false,
     this.installed = false,
     this.previous = '',
@@ -64,6 +65,7 @@ class SourceModule {
     capabilities: (json['capabilities'] as List? ?? const [])
         .whereType<String>()
         .toList(),
+    browserSession: json['browserSession'] == true,
     adult: json['adult'] == true,
     installed: json['installed'] == true,
     previous: json['previous'] as String? ?? '',
@@ -78,6 +80,7 @@ class SourceModule {
   final List<String> hosts;
   final DynamicHostPolicy? dynamicHosts;
   final List<String> capabilities;
+  final bool browserSession;
   final bool adult;
   final bool installed;
   final String previous;

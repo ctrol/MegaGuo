@@ -80,6 +80,7 @@ type ModuleManifest struct {
 	KeepDetailEpisodes bool     `json:"keepDetailEpisodes"`
 	ContinuousFeed     bool     `json:"continuousFeed"`
 	BrowserFingerprint bool     `json:"browserFingerprint"`
+	BrowserSession     bool     `json:"browserSession"`
 
 	Rankings         []ModuleRanking `json:"rankings"`
 	SearchCategories []Category      `json:"searchCategories"`
@@ -427,6 +428,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		KeepDetailEpisodes: module.manifest.KeepDetailEpisodes,
 		ContinuousFeed:     module.manifest.ContinuousFeed,
 		BrowserFingerprint: module.manifest.BrowserFingerprint,
+		BrowserSession:     module.manifest.BrowserSession,
 	}
 }
 

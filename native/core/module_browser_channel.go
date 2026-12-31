@@ -58,9 +58,41 @@ func (d *Downloader) browserChannel() *browserChannel {
 	return d.browser
 }
 
+// browserSessionDefaultHosts 兼容尚未声明 browserSession 的旧 SeedHub 模块。
+var browserSessionDefaultHosts = []string{"www.seedhub.cc", "seedhub.cc"}
+
 func isBrowserChannelHost(hostname string) bool {
 	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
-	return host == "www.seedhub.cc" || host == "seedhub.cc"
+	if host == "" {
+		return false
+	}
+	for _, descriptor := range registeredDescriptors() {
+		if !descriptor.BrowserSession {
+			continue
+		}
+		for _, static := range descriptor.StaticHosts {
+			if browserChannelHostMatches(host, static) {
+				return true
+			}
+		}
+		if descriptor.MatchesHost != nil && descriptor.MatchesHost(host) {
+			return true
+		}
+	}
+	for _, static := range browserSessionDefaultHosts {
+		if browserChannelHostMatches(host, static) {
+			return true
+		}
+	}
+	return false
+}
+
+func browserChannelHostMatches(host, declared string) bool {
+	declared = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(declared), "."))
+	if declared == "" {
+		return false
+	}
+	return host == declared || strings.HasSuffix(host, "."+declared)
 }
 
 func browserChannelURL(raw string) bool {

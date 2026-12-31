@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -9,6 +10,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
+import '../../browser_session.dart';
 import '../../core_bridge.dart';
 import '../../lan_module_server.dart';
 import '../../local_store.dart';
@@ -1416,6 +1418,27 @@ class _InstalledCard extends StatelessWidget {
             ),
       onTap: onDetails,
       leading: [
+        if (!television && module.browserSession)
+          FocusRing(
+            child: IconButton.filledTonal(
+              visualDensity: VisualDensity.compact,
+              style: desktop
+                  ? FilledButton.styleFrom(
+                      minimumSize: const Size(0, 34),
+                      shape: smoothShape(9),
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      backgroundColor: Colors.transparent,
+                      foregroundColor: colors.onSurface,
+                      splashFactory: NoSplash.splashFactory,
+                    )
+                  : _cardButton(colors),
+              tooltip: tr('浏览器验证'),
+              onPressed: () => _openBrowserVerification(context, module),
+              icon: const Icon(Icons.verified_user_outlined),
+            ),
+          ),
         if (!television && sourceAccountAvailable(module.id))
           SourceAccountButton(
             key: ValueKey(module.id),
@@ -1645,6 +1668,16 @@ class _ModuleFact extends StatelessWidget {
       ],
     ),
   );
+}
+
+void _openBrowserVerification(BuildContext context, SourceModule module) {
+  BrowserSession.instance.setMessageHandler((message) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  });
+  unawaited(BrowserSession.instance.show(module: module));
 }
 
 class _ModuleDetails extends StatelessWidget {
@@ -1908,6 +1941,17 @@ class _ModuleMenu extends StatelessWidget {
             source: module.id,
             sourceName: module.name,
             admin: admin,
+          ),
+        if (module.browserSession)
+          FocusRing(
+            child: FilledButton.tonalIcon(
+              onPressed: () {
+                Navigator.pop(context);
+                _openBrowserVerification(context, module);
+              },
+              icon: const Icon(Icons.verified_user_outlined),
+              label: Text(tr('浏览器验证')),
+            ),
           ),
         if (update != null)
           FocusRing(

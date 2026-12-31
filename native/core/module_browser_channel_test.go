@@ -100,3 +100,24 @@ func TestBrowserChannelChallengeDisablesSession(t *testing.T) {
 		t.Fatal("cf-mitigated challenge 应被识别")
 	}
 }
+
+func TestBrowserChannelFollowsModuleDescriptor(t *testing.T) {
+	defer Unregister("browsermod")
+	Register(SourceDescriptor{
+		ID:             "browsermod",
+		Name:           "Browser Mod",
+		StaticHosts:    []string{"browser.example"},
+		BrowserSession: true,
+	}, func(Host) Provider { return nil })
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	if !channel.shouldRoute("https://browser.example/page") {
+		t.Fatal("声明 browserSession 的模块域名应走浏览器通道")
+	}
+	if !channel.shouldRoute("https://www.seedhub.cc/") {
+		t.Fatal("旧 SeedHub 域名仍应走浏览器通道")
+	}
+	if channel.shouldRoute("https://other.example/") {
+		t.Fatal("未声明 browserSession 的域名不应走浏览器通道")
+	}
+}
