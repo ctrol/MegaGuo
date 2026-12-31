@@ -38,6 +38,8 @@ final class BrowserSession {
   static bool isVerificationError(String message) =>
       message.contains('站点要求浏览器验证') ||
       message.contains('浏览器验证') ||
+      message.contains('站点验证') ||
+      message.contains('访问凭证已失效') ||
       message.contains('Cloudflare');
 
   void setMessageHandler(void Function(String message)? handler) {
@@ -150,7 +152,7 @@ final class BrowserSession {
     final title = await _safeTitle(web);
     if (title.toLowerCase().contains('just a moment') ||
         title.contains('请稍候')) {
-      _notify(tr('浏览器验证尚未完成，请稍候再试'));
+      _notify(tr('站点验证尚未完成，请稍候再试'));
       return;
     }
     controller = web;
@@ -158,6 +160,22 @@ final class BrowserSession {
     _active = true;
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 180), (_) => _tick());
+  }
+
+  /// 尝试通过重新加载站点首页让浏览器自动续期访问凭证（Cookie）。
+  /// 若页面仍停留在人机验证页，则返回 false 交由用户手动完成验证。
+  Future<bool> _refreshSession(WebViewController web) async {
+    try {
+      await _loadHome(web);
+      final title = (await _safeTitle(web)).toLowerCase();
+      if (title.contains('just a moment') || title.contains('请稍候')) {
+        return false;
+      }
+      await attach(web);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void detach() {
@@ -204,15 +222,25 @@ final class BrowserSession {
     _polling = true;
     try {
       final requests = await _native.browserFetchPending();
-      // 加载更多时一次会产生多张封面请求；串行等待会让排在后面的请求在
-      // Go 侧 25 秒上下文内超时，表现为新封面全部空白。改为分批并发执行。
-      for (var start = 0; start < requests.length; start += _maxConcurrentFetches) {
+      // 滑动并发窗口：一张慢图不会阻塞后面已排队的其他封面，避免站点
+      // 响应慢时整批请求一起超时。
+      var next = 0;
+      final running = <Completer<void>>[];
+      while (running.isNotEmpty || next < requests.length) {
         if (!_active || controller == null) break;
-        final end = (start + _maxConcurrentFetches).clamp(0, requests.length);
-        await Future.wait(
-          requests.sublist(start, end).map(_execute),
-          eagerError: false,
-        );
+        while (running.length < _maxConcurrentFetches && next < requests.length) {
+          final request = requests[next++];
+          final done = Completer<void>();
+          running.add(done);
+          unawaited(
+            _execute(request).catchError((_) {}).whenComplete(() {
+              if (!done.isCompleted) done.complete();
+            }),
+          );
+        }
+        if (running.isEmpty) break;
+        await Future.any(running.map((item) => item.future));
+        running.removeWhere((item) => item.isCompleted);
       }
     } catch (_) {
       // 下一次轮询会继续处理未完成的请求。
@@ -275,7 +303,7 @@ final class BrowserSession {
         imagePreview: imagePreview,
       );
       await web.runJavaScript(js);
-      final result = await completer.future.timeout(const Duration(seconds: 35));
+      final result = await completer.future.timeout(const Duration(seconds: 40));
       final status = (result['status'] as num?)?.toInt() ?? 0;
       final responseHeaders = <String, List<String>>{};
       final rawHeaders = result['headers'];
@@ -307,8 +335,13 @@ final class BrowserSession {
           if (mitigated ||
               text.toLowerCase().contains('just a moment') ||
               text.contains('请稍候')) {
-            detach();
-            _notify(tr('{0} 验证已过期，请重新完成浏览器验证', [_label]));
+            // Cloudflare 常会在重新加载首页时自动续期访问凭证；先尝试无感恢复，
+            // 只有确实需要人工交互时才提示用户重新验证。
+            final recovered = await _refreshSession(web);
+            if (!recovered) {
+              detach();
+              _notify(tr('{0} 访问凭证已失效，请重新完成站点验证', [_label]));
+            }
           }
         }
       }
@@ -386,9 +419,16 @@ final class BrowserSession {
       if (cfg.method === 'GET') {
         const imageBody = await new Promise((resolve) => {
           let done = false;
-          const finish = (value) => { if (!done) { done = true; resolve(value); } };
+          let timer = null;
+          const finish = (value) => {
+            if (!done) { done = true; if (timer) clearTimeout(timer); resolve(value); }
+          };
           const attempt = (left) => {
             const img = new Image();
+            timer = setTimeout(() => {
+              if (left > 0) setTimeout(() => attempt(left - 1), 200);
+              else finish('');
+            }, 10000);
             img.onload = () => {
               try {
                 const side = Math.max(img.naturalWidth || 1, img.naturalHeight || 1);
@@ -534,7 +574,7 @@ class _VerificationSheet extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr('{0} 浏览器验证', [label])),
+        title: Text(tr('{0} 站点验证', [label])),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => BrowserSession.instance.hide(),
@@ -553,7 +593,7 @@ class _VerificationSheet extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             color: colors.surfaceContainerLow,
             child: Text(
-              tr('完成一次浏览器验证后点“完成”返回，{0} 的分类、详情与下载将自动沿用本次会话', [label]),
+              tr('完成一次站点验证后点“完成”返回，{0} 的分类、详情与下载将自动沿用本次会话凭证', [label]),
               style: TextStyle(color: colors.onSurfaceVariant, fontSize: 13),
             ),
           ),

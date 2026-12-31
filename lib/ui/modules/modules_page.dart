@@ -1434,7 +1434,7 @@ class _InstalledCard extends StatelessWidget {
                       splashFactory: NoSplash.splashFactory,
                     )
                   : _cardButton(colors),
-              tooltip: tr('浏览器验证'),
+              tooltip: tr('站点验证'),
               onPressed: () => _openBrowserVerification(context, module),
               icon: const Icon(Icons.verified_user_outlined),
             ),
@@ -1950,7 +1950,7 @@ class _ModuleMenu extends StatelessWidget {
                 _openBrowserVerification(context, module);
               },
               icon: const Icon(Icons.verified_user_outlined),
-              label: Text(tr('浏览器验证')),
+              label: Text(tr('站点验证')),
             ),
           ),
         if (update != null)

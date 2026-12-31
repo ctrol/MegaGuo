@@ -67,12 +67,12 @@ func TestBrowserChannelRoundTrip(t *testing.T) {
 	}
 }
 
-func TestBrowserChannelChallengeDisablesSession(t *testing.T) {
+func TestBrowserChannelChallengeMarksNeedsVerification(t *testing.T) {
 	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
 	channel.setActive(true)
 	done := make(chan HTTPResponse, 1)
 	go func() {
-		resp, _, _ := channel.roundTrip(context.Background(), HTTPRequest{
+		resp, _, _ := channel.roundTripOnce(context.Background(), HTTPRequest{
 			Method: "GET", URL: "https://www.seedhub.cc/",
 		})
 		done <- resp
@@ -97,11 +97,59 @@ func TestBrowserChannelChallengeDisablesSession(t *testing.T) {
 		t.Fatal("等待挑战响应超时")
 	}
 	status := channel.status()
-	if status.Active || !status.NeedsVerification {
-		t.Fatalf("挑战响应后应停用会话并标记需验证: %+v", status)
+	if !status.Active || !status.NeedsVerification {
+		t.Fatalf("挑战响应后应保留会话并标记需验证，由浏览器侧自动续期: %+v", status)
 	}
 	if !isBrowserChallengeResponse(403, map[string][]string{"cf-mitigated": {"challenge"}}, []byte(strings.Repeat("x", 10))) {
 		t.Fatal("cf-mitigated challenge 应被识别")
+	}
+}
+
+func TestBrowserChannelReplaysAfterChallenge(t *testing.T) {
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	done := make(chan HTTPResponse, 1)
+	go func() {
+		resp, _, _ := channel.roundTrip(context.Background(), HTTPRequest{
+			Method: "GET", URL: "https://www.seedhub.cc/categories/1/movies/",
+		})
+		done <- resp
+	}()
+
+	var attempts int
+	deadline := time.Now().Add(4 * time.Second)
+	for attempts < 2 && time.Now().Before(deadline) {
+		var requests []browserChannelRequest
+		for len(requests) == 0 && time.Now().Before(deadline) {
+			requests = channel.pendingRequests()
+			if len(requests) == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if len(requests) == 0 {
+			break
+		}
+		attempts++
+		result := browserChannelResult{
+			Status:  200,
+			Headers: map[string][]string{"Content-Type": {"text/html"}},
+			Body:    base64.StdEncoding.EncodeToString([]byte("<html>ok</html>")),
+			URL:     requests[0].URL,
+		}
+		if attempts == 1 {
+			result.Status = 403
+			result.Headers["cf-mitigated"] = []string{"challenge"}
+			result.Body = base64.StdEncoding.EncodeToString([]byte("<html><title>Just a moment...</title></html>"))
+		}
+		channel.complete(requests[0].ID, result)
+	}
+	select {
+	case resp := <-done:
+		if attempts != 2 || resp.Status != 200 {
+			t.Fatalf("挑战后应自动重放一次并成功，实际 attempts=%d status=%d", attempts, resp.Status)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待挑战自动重放超时")
 	}
 }
 
@@ -217,6 +265,61 @@ func TestCoverDownloadUsesBrowserChannel(t *testing.T) {
 	}
 }
 
+func TestCoverDownloadRetriesBrowserChannelFailure(t *testing.T) {
+	downloader := &Downloader{client: http.DefaultClient}
+	channel := downloader.browserChannel()
+	channel.setActive(true)
+	cache := newNativeCoverCache(t.TempDir(), downloader)
+	png := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte{0x44, 0x55}, 40)...)
+	address := "https://www.seedhub.cc/uploads/poster-retry.jpg"
+
+	done := make(chan []byte, 1)
+	failed := make(chan error, 1)
+	go func() {
+		data, err := cache.download(context.Background(), "seedhub", address, "https://www.seedhub.cc/")
+		if err != nil {
+			failed <- err
+			return
+		}
+		done <- data
+	}()
+
+	for attempt := 0; attempt < 2; attempt++ {
+		var requests []browserChannelRequest
+		deadline := time.Now().Add(3 * time.Second)
+		for len(requests) == 0 && time.Now().Before(deadline) {
+			requests = channel.pendingRequests()
+			if len(requests) == 0 {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		if len(requests) != 1 {
+			t.Fatalf("第 %d 次封面请求未进入浏览器通道", attempt+1)
+		}
+		result := browserChannelResult{
+			Status:  200,
+			Headers: map[string][]string{"Content-Type": {"image/jpeg"}},
+			Body:    base64.StdEncoding.EncodeToString(png),
+			URL:     address,
+		}
+		if attempt == 0 {
+			result.Status = 403
+			result.Body = ""
+		}
+		channel.complete(requests[0].ID, result)
+	}
+	select {
+	case data := <-done:
+		if !bytes.Equal(data, png) {
+			t.Fatal("封面重试后应返回有效图片")
+		}
+	case err := <-failed:
+		t.Fatalf("封面偶发失败应自动重试: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待封面重试超时")
+	}
+}
+
 func TestConcurrentCoverDownloadsUseBrowserChannel(t *testing.T) {
 	downloader := &Downloader{client: http.DefaultClient}
 	channel := downloader.browserChannel()
@@ -283,8 +386,8 @@ func TestBrowserSessionSiteDoesNotFallbackToPlainHTTP(t *testing.T) {
 	_, err := downloader.Fetch(context.Background(), HTTPRequest{
 		Label: "SeedHub", Method: "GET", URL: "https://www.seedhub.cc/categories/1/movies/",
 	})
-	if err == nil || !strings.Contains(err.Error(), "浏览器验证") {
-		t.Fatalf("未验证时应提示浏览器验证，实际 %v", err)
+	if err == nil || !strings.Contains(err.Error(), "站点验证") {
+		t.Fatalf("未验证时应提示站点验证，实际 %v", err)
 	}
 	if rt.calls.Load() != 0 {
 		t.Fatalf("未验证时不应退回普通 HTTP，实际发起 %d 次请求", rt.calls.Load())
@@ -294,8 +397,8 @@ func TestBrowserSessionSiteDoesNotFallbackToPlainHTTP(t *testing.T) {
 	}
 
 	cache := newNativeCoverCache(t.TempDir(), downloader)
-	if _, err := cache.download(context.Background(), "seedhub", "https://www.seedhub.cc/uploads/poster.jpg", "https://www.seedhub.cc/"); err == nil || !strings.Contains(err.Error(), "浏览器验证") {
-		t.Fatalf("封面未验证时应提示浏览器验证，实际 %v", err)
+	if _, err := cache.download(context.Background(), "seedhub", "https://www.seedhub.cc/uploads/poster.jpg", "https://www.seedhub.cc/"); err == nil || !strings.Contains(err.Error(), "站点验证") {
+		t.Fatalf("封面未验证时应提示站点验证，实际 %v", err)
 	}
 	if rt.calls.Load() != 0 {
 		t.Fatalf("封面未验证时不应退回普通 HTTP，实际发起 %d 次请求", rt.calls.Load())

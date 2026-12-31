@@ -731,10 +731,10 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 	if cache.downloader != nil && browserChannelURL(address) {
 		channel := cache.downloader.browserChannel()
 		if !channel.status().Active {
-			return nil, errors.New("海报站点要求浏览器验证，请在「模块」中打开浏览器验证后重试")
+			return nil, errors.New("海报站点访问凭证已失效，请在「模块」中打开站点验证后重试")
 		}
 		if channel.shouldRoute(address) {
-			response, handled, err := channel.roundTrip(ctx, HTTPRequest{
+			request := HTTPRequest{
 				Label:  "封面",
 				Method: http.MethodGet,
 				URL:    address,
@@ -744,7 +744,25 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 					"Accept":     "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5",
 				},
 				Limit: nativeCoverMaxBytes,
-			})
+			}
+			// 站点响应较慢或偶发 403 时，给单张封面一次重试机会，避免空白占位。
+			var response HTTPResponse
+			var handled bool
+			var err error
+			for attempt := 0; attempt < 2; attempt++ {
+				response, handled, err = channel.roundTrip(ctx, request)
+				if !handled || (err == nil && response.Status == http.StatusOK) || response.Oversized {
+					break
+				}
+				if ctx.Err() != nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(600 * time.Millisecond):
+				}
+			}
 			if handled {
 				if err != nil {
 					return nil, err

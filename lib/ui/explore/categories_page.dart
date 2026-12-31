@@ -468,7 +468,7 @@ class _CategoriesPageState extends State<CategoriesPage> {
                       message: feed.error,
                       icon: Icons.cloud_off_rounded,
                       action: BrowserSession.isVerificationError(feed.error)
-                          ? tr('打开浏览器验证')
+                          ? tr('打开站点验证')
                           : tr('重试'),
                       onAction: BrowserSession.isVerificationError(feed.error)
                           ? () => BrowserSession.instance.show(sourceId: sourceId)

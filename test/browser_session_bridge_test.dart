@@ -76,6 +76,7 @@ void main() {
     expect(script, contains('"image":true'));
     expect(script, contains('new Image()'));
     expect(script, contains("toDataURL('image/jpeg', 0.85)"));
+    expect(script, contains('}, 10000)'));
     expect(script, contains('const res = await fetch(cfg.url, init)'));
 
     final plain = BrowserSession.buildFetchScript(
@@ -87,5 +88,11 @@ void main() {
     );
     expect(plain, contains('"image":false'));
     expect(plain, isNot(contains('new Image()')));
+  });
+
+  test('站点验证类错误识别覆盖新旧文案', () {
+    expect(BrowserSession.isVerificationError('SeedHub HTTP 403：站点访问凭证已失效，请在「模块」中打开站点验证后重试'), isTrue);
+    expect(BrowserSession.isVerificationError('SeedHub HTTP 403：站点要求浏览器验证'), isTrue);
+    expect(BrowserSession.isVerificationError('SeedHub HTTP 500：站点返回异常状态'), isFalse);
   });
 }

@@ -400,7 +400,7 @@ class _RankingsPageState extends State<RankingsPage> {
                               action: BrowserSession.isVerificationError(
                                 feed.error,
                               )
-                              ? tr('打开浏览器验证')
+                              ? tr('打开站点验证')
                               : tr('重试'),
                               onAction: BrowserSession.isVerificationError(
                                 feed.error,

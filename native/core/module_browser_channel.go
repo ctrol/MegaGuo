@@ -146,9 +146,10 @@ func isBrowserChallengeResponse(status int, header map[string][]string, body []b
 	return strings.Contains(preview, "just a moment") || strings.Contains(preview, "请稍候")
 }
 
-// handleChallenge 只在页面文档请求被 Cloudflare 挑战时停用整个浏览器会话。
-// 单张封面或静态资源的 403 仅标记需要重新验证，避免级联导致后续目录请求退回普通 HTTP 并触发 403 限流。
-func (channel *browserChannel) handleChallenge(document bool, status int, header map[string][]string, bodyB64, errText string) {
+// handleChallenge 在 Cloudflare 挑战时标记需要重新验证，但不直接停用会话：
+// App 侧会先尝试重新加载首页自动续期访问凭证，只有确实需要人工交互时才调用
+// detach 停用。这样可避免偶发 403 让整个加载更多流程直接失败。
+func (channel *browserChannel) handleChallenge(_ bool, status int, header map[string][]string, bodyB64, errText string) {
 	if !strings.Contains(strings.ToLower(errText), "challenge") && status != 403 && status != 429 {
 		return
 	}
@@ -157,9 +158,6 @@ func (channel *browserChannel) handleChallenge(document bool, status int, header
 		return
 	}
 	channel.needsVerify.Store(true)
-	if document {
-		channel.setActive(false)
-	}
 }
 
 func isBrowserDocumentRequest(input HTTPRequest) bool {
@@ -225,7 +223,28 @@ func (channel *browserChannel) complete(id string, result browserChannelResult) 
 	return true
 }
 
+// roundTrip 在遇到 Cloudflare 挑战时等待浏览器侧自动续期凭证并重放一次请求，
+// 避免加载更多因偶发凭证过期直接失败。
 func (channel *browserChannel) roundTrip(ctx context.Context, input HTTPRequest) (HTTPResponse, bool, error) {
+	response, handled, err := channel.roundTripOnce(ctx, input)
+	// 仅页面文档请求需要自动续期重放；图片挑战由封面下载侧单独重试，
+	// 避免一张图片被拒连带触发多次首页重载。
+	if !handled || err != nil || !isBrowserDocumentRequest(input) ||
+		!isBrowserChallengeResponse(response.Status, response.Header, response.Body) {
+		return response, handled, err
+	}
+	select {
+	case <-ctx.Done():
+		return HTTPResponse{}, true, ctx.Err()
+	case <-time.After(1200 * time.Millisecond):
+	}
+	if !channel.status().Active {
+		return HTTPResponse{}, true, errors.New("站点访问凭证已失效，请重新完成站点验证")
+	}
+	return channel.roundTripOnce(ctx, input)
+}
+
+func (channel *browserChannel) roundTripOnce(ctx context.Context, input HTTPRequest) (HTTPResponse, bool, error) {
 	if channel == nil || !channel.shouldRoute(input.URL) {
 		return HTTPResponse{}, false, nil
 	}

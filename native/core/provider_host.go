@@ -190,7 +190,7 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 		channel := d.browserChannel()
 		if !channel.status().Active {
 			channel.needsVerify.Store(true)
-			return HTTPResponse{}, fmt.Errorf("%s HTTP 403：站点要求浏览器验证，请在「模块」中打开浏览器验证后重试", input.Label)
+			return HTTPResponse{}, fmt.Errorf("%s HTTP 403：站点访问凭证已失效，请在「模块」中打开站点验证后重试", input.Label)
 		}
 		response, handled, err := channel.roundTrip(ctx, input)
 		if handled {
@@ -198,7 +198,7 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 				return HTTPResponse{}, fmt.Errorf("%s浏览器会话请求失败：%w", input.Label, err)
 			}
 			if response.Blocked || isBrowserChallengeResponse(response.Status, response.Header, response.Body) {
-				return response, fmt.Errorf("%s HTTP %d：站点要求浏览器验证，请重新完成站点验证", input.Label, response.Status)
+				return response, fmt.Errorf("%s HTTP %d：站点访问凭证已失效，请重新完成站点验证", input.Label, response.Status)
 			}
 			if response.Status < 200 || response.Status >= 300 {
 				return response, fmt.Errorf("%s HTTP %d：站点返回异常状态", input.Label, response.Status)
