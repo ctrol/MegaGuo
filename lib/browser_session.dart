@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'app_language.dart';
 import 'core_bridge.dart';
+import 'diary_service.dart';
 import 'source_modules.dart';
 
 /// 为需要真实浏览器校验的模块（例如启用 Cloudflare 的站点）提供内置浏览器会话。
@@ -96,7 +97,17 @@ final class BrowserSession {
 
   void hide() => visible.value = false;
 
-  Future<void> _loadHome(WebViewController web) async {
+  Future<void>? _homeLoading;
+
+  Future<void> _loadHome(WebViewController web) {
+    final running = _homeLoading;
+    if (running != null) return running;
+    final future = _loadHomeNow(web).whenComplete(() => _homeLoading = null);
+    _homeLoading = future;
+    return future;
+  }
+
+  Future<void> _loadHomeNow(WebViewController web) async {
     final waiter = Completer<void>();
     _loadCompleter = waiter;
     await web.loadRequest(Uri.parse(_home));
@@ -186,14 +197,22 @@ final class BrowserSession {
     }
   }
 
+  static const _maxConcurrentFetches = 6;
+
   Future<void> _tick() async {
     if (_polling || !_active || controller == null) return;
     _polling = true;
     try {
       final requests = await _native.browserFetchPending();
-      for (final request in requests) {
+      // 加载更多时一次会产生多张封面请求；串行等待会让排在后面的请求在
+      // Go 侧 25 秒上下文内超时，表现为新封面全部空白。改为分批并发执行。
+      for (var start = 0; start < requests.length; start += _maxConcurrentFetches) {
         if (!_active || controller == null) break;
-        await _execute(request);
+        final end = (start + _maxConcurrentFetches).clamp(0, requests.length);
+        await Future.wait(
+          requests.sublist(start, end).map(_execute),
+          eagerError: false,
+        );
       }
     } catch (_) {
       // 下一次轮询会继续处理未完成的请求。
@@ -226,8 +245,13 @@ final class BrowserSession {
     final completer = Completer<Map<String, dynamic>>();
     _waiting[jsId] = completer;
     try {
+      final document = request['document'] as bool? ?? false;
       final current = await web.currentUrl().catchError((_) => null);
-      if (current == null || !_sameOrigin(current, url)) {
+      // 图片等子资源请求不要因为当前页与目标 URL 主机不同而重载首页：
+      // 一次 25 秒的首页重载会阻塞后续所有封面下载。
+      if (current == null ||
+          current == 'about:blank' ||
+          (document && !_sameOrigin(current, url))) {
         await _loadHome(web);
       }
       final js = buildFetchScript(
@@ -251,6 +275,11 @@ final class BrowserSession {
       }
       final body = result['body'] is String ? result['body'] as String : '';
       if (status == 403 || status == 429) {
+        DiaryService.add(
+          '[Browser] HTTP $status $method $url',
+          level: 'warning',
+          event: 'browser.fetch',
+        );
         final accept = headers.entries
             .firstWhere(
               (entry) => entry.key.toLowerCase() == 'accept',
@@ -285,6 +314,11 @@ final class BrowserSession {
         if (result['error'] is String) 'error': result['error'],
       });
     } catch (error) {
+      DiaryService.add(
+        '[Browser] 请求失败 $method $url: $error',
+        level: 'error',
+        event: 'browser.fetch',
+      );
       await _native.browserFetchComplete(id, {'error': '$error'});
     } finally {
       _waiting.remove(jsId);
@@ -314,6 +348,7 @@ final class BrowserSession {
       'content-length',
       'accept-encoding',
       'origin',
+      'referer',
     };
     // WKWebView 对空/非法 HTTP method 会抛 "Method is not a valid HTTP token"，
     // 模块未显式指定 method 时 Go 侧可能传入空串，这里统一回退为 GET。

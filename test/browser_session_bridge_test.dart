@@ -48,4 +48,19 @@ void main() {
     expect(script, isNot(contains('Bad Header')));
     expect(script, isNot(contains('X-Broken')));
   });
+
+  test('浏览器自动管理的 Referer 请求头不手动注入', () {
+    final script = BrowserSession.buildFetchScript(
+      id: 'js-4',
+      method: 'GET',
+      url: 'https://www.seedhub.cc/uploads/poster.jpg',
+      headers: const {
+        'Referer': 'https://www.seedhub.cc/',
+        'Accept': 'image/webp,image/jpeg',
+      },
+      body: '',
+    );
+    expect(script, isNot(contains('Referer')));
+    expect(script, contains('image/webp,image/jpeg'));
+  });
 }

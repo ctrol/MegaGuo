@@ -247,8 +247,8 @@ func (channel *browserChannel) roundTrip(ctx context.Context, input HTTPRequest)
 	channel.mu.Unlock()
 
 	timeout := input.Timeout
-	if timeout <= 0 || timeout > 35*time.Second {
-		timeout = 35 * time.Second
+	if timeout <= 0 || timeout > 45*time.Second {
+		timeout = 45 * time.Second
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()

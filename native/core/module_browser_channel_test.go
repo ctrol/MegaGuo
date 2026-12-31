@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -213,6 +214,50 @@ func TestCoverDownloadUsesBrowserChannel(t *testing.T) {
 		t.Fatalf("浏览器通道封面下载失败: %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待封面下载超时")
+	}
+}
+
+func TestConcurrentCoverDownloadsUseBrowserChannel(t *testing.T) {
+	downloader := &Downloader{client: http.DefaultClient}
+	channel := downloader.browserChannel()
+	channel.setActive(true)
+	cache := newNativeCoverCache(t.TempDir(), downloader)
+	png := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, bytes.Repeat([]byte{0x44, 0x55}, 40)...)
+	const count = 6
+	results := make(chan error, count)
+	for i := 0; i < count; i++ {
+		address := fmt.Sprintf("https://www.seedhub.cc/uploads/poster-%d.jpg", i)
+		go func() {
+			_, err := cache.download(context.Background(), "seedhub", address, "https://www.seedhub.cc/")
+			results <- err
+		}()
+	}
+	seen := map[string]bool{}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(seen) < count && time.Now().Before(deadline) {
+		for _, req := range channel.pendingRequests() {
+			if seen[req.URL] {
+				continue
+			}
+			seen[req.URL] = true
+			channel.complete(req.ID, browserChannelResult{
+				Status:  200,
+				Headers: map[string][]string{"Content-Type": {"image/jpeg"}},
+				Body:    base64.StdEncoding.EncodeToString(png),
+				URL:     req.URL,
+			})
+		}
+		if len(seen) < count {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if len(seen) != count {
+		t.Fatalf("并发封面请求应全部进入浏览器通道，实际 %d/%d", len(seen), count)
+	}
+	for i := 0; i < count; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("并发封面下载失败: %v", err)
+		}
 	}
 }
 
