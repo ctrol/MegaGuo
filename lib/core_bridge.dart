@@ -1140,12 +1140,12 @@ class NativeRepository extends AppRepository {
     );
   }
 
-  Future<Map<String, dynamic>> browserChannelStatus({String? command}) => _call({
-    'action': 'browserChannel',
-    'command': ?command,
-  });
+  Future<Map<String, dynamic>> browserChannelStatus({String? command}) =>
+      _call({'action': 'browserChannel', 'command': ?command});
 
-  Future<List<Map<String, dynamic>>> browserFetchPending({int limit = 0}) async {
+  Future<List<Map<String, dynamic>>> browserFetchPending({
+    int limit = 0,
+  }) async {
     final result = await _call({
       'action': 'browserFetchPending',
       if (limit > 0) 'limit': limit,
@@ -1230,6 +1230,8 @@ class NativeRepository extends AppRepository {
                   ? 15
                   : action == 'preload'
                   ? 20
+                  : action == 'cover' || action == 'prepareCover'
+                  ? 85
                   : 70,
             ),
           );

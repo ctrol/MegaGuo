@@ -95,12 +95,40 @@ class _CoverImageRepository extends FakeRepository {
       (pendingCover ??= Completer<CoverAsset>()).future;
 }
 
+class _RetryCoverRepository extends FakeRepository {
+  _RetryCoverRepository(this.failures);
+
+  final int failures;
+  int calls = 0;
+  final completer = Completer<CoverAsset>();
+
+  @override
+  Future<CoverAsset> cover(Drama drama, {bool force = false}) {
+    calls++;
+    if (calls <= failures) {
+      return Future<CoverAsset>.error(StateError('浏览器会话响应超时'));
+    }
+    return completer.future;
+  }
+}
+
+class _ForbiddenCoverRepository extends FakeRepository {
+  int calls = 0;
+
+  @override
+  Future<CoverAsset> cover(Drama drama, {bool force = false}) {
+    calls++;
+    return Future<CoverAsset>.error(AppFailure('海报请求失败：HTTP 403'));
+  }
+}
+
 const _placeholderKey = ValueKey('cover-placeholder');
 
 Widget _buildSubject({
   required Drama drama,
   required AppRepository repository,
   bool disableAnimations = false,
+  bool retryable = true,
 }) => MediaQuery(
   data: MediaQueryData(disableAnimations: disableAnimations),
   child: Directionality(
@@ -112,6 +140,7 @@ Widget _buildSubject({
         drama: drama,
         repository: repository,
         placeholder: const SizedBox.expand(key: _placeholderKey),
+        retryable: retryable,
       ),
     ),
   ),
@@ -164,6 +193,49 @@ void main() {
     final settledImage = tester.widget<RawImage>(find.byType(RawImage));
     expect(settledImage.opacity, isNull);
     expect(find.byKey(_placeholderKey), findsNothing);
+  });
+
+  testWidgets('transient cover failure retries automatically and recovers', (
+    tester,
+  ) async {
+    final repository = _RetryCoverRepository(1);
+    await tester.pumpWidget(
+      _buildSubject(
+        drama: drama('retry-1'),
+        repository: repository,
+        retryable: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(repository.calls, 1);
+    expect(find.byKey(_placeholderKey), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 1300));
+    expect(repository.calls, 2);
+
+    repository.completer.complete(CoverAsset.memory(_pngBytes));
+    await tester.pump();
+    await _pumpUntilImageDecoded(tester);
+    expect(find.byType(RawImage), findsOneWidget);
+  });
+
+  testWidgets('deterministic cover failure does not auto retry', (
+    tester,
+  ) async {
+    final repository = _ForbiddenCoverRepository();
+    await tester.pumpWidget(
+      _buildSubject(
+        drama: drama('forbidden-1'),
+        repository: repository,
+        retryable: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(repository.calls, 1);
+    expect(find.byKey(_placeholderKey), findsOneWidget);
   });
 
   testWidgets('cached cover renders immediately at full opacity without fade', (

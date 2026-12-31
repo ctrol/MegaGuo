@@ -297,6 +297,10 @@ final class BrowserSession {
     final jsId = 'js-${++_sequence}';
     final completer = Completer<Map<String, dynamic>>();
     _waiting[jsId] = completer;
+    final timeoutMs = ((request['timeoutMs'] as num?)?.toInt() ?? 45000).clamp(
+      3000,
+      90000,
+    );
     try {
       final document = request['document'] as bool? ?? false;
       final current = await web.currentUrl().catchError((_) => null);
@@ -326,9 +330,15 @@ final class BrowserSession {
         headers: headers,
         body: request['body'] as String? ?? '',
         imagePreview: imagePreview,
+        timeoutMs: timeoutMs,
       );
       await web.runJavaScript(js);
-      final result = await completer.future.timeout(const Duration(seconds: 40));
+      // 与宿主侧超时对齐并留 3 秒余量；超时后主动取消 WebView 里挂起的
+      // 图片/网络请求，避免被放弃的请求占满 WKWebView 同主机连接池，
+      // 导致后续页面的封面一直排队不加载。
+      final result = await completer.future.timeout(
+        Duration(milliseconds: timeoutMs + 3000),
+      );
       final status = (result['status'] as num?)?.toInt() ?? 0;
       final responseHeaders = <String, List<String>>{};
       final rawHeaders = result['headers'];
@@ -355,7 +365,9 @@ final class BrowserSession {
           final mitigated = responseHeaders.entries.any(
             (entry) =>
                 entry.key.toLowerCase() == 'cf-mitigated' &&
-                entry.value.any((value) => value.toLowerCase().contains('challenge')),
+                entry.value.any(
+                  (value) => value.toLowerCase().contains('challenge'),
+                ),
           );
           if (mitigated ||
               text.toLowerCase().contains('just a moment') ||
@@ -380,6 +392,7 @@ final class BrowserSession {
         if (result['error'] is String) 'error': result['error'],
       });
     } catch (error) {
+      unawaited(_cancelJs(web, jsId));
       DiaryService.add(
         '[Browser] 请求失败 $method $url: $error',
         level: 'error',
@@ -389,6 +402,15 @@ final class BrowserSession {
     } finally {
       _waiting.remove(jsId);
     }
+  }
+
+  /// 通知页面取消仍在进行的图片/网络请求（页面内注册的 __mgCancel 回调）。
+  Future<void> _cancelJs(WebViewController web, String jsId) async {
+    try {
+      await web.runJavaScript(
+        "(function(){try{var f=window.__mgCancel&&window.__mgCancel['$jsId'];if(f)f();}catch(_){}return 'ok';})()",
+      );
+    } catch (_) {}
   }
 
   static bool _sameOrigin(String current, String target) {
@@ -406,6 +428,7 @@ final class BrowserSession {
     required Map<String, String> headers,
     required String body,
     bool imagePreview = false,
+    int timeoutMs = 45000,
   }) {
     const forbidden = {
       'cookie',
@@ -432,6 +455,7 @@ final class BrowserSession {
             !entry.value.contains(RegExp(r'[\r\n\0]')))
           entry.key.trim(): entry.value,
     };
+    final budget = timeoutMs <= 0 ? 45000 : timeoutMs;
     final config = jsonEncode({
       'id': id,
       'method': safeMethod,
@@ -440,42 +464,59 @@ final class BrowserSession {
       'body': body,
       'channel': _channelName,
       'image': imagePreview,
+      'timeout': budget,
     });
     final imageScript = imagePreview
-        ? '''
-      if (cfg.method === 'GET') {
-        const imageBody = await new Promise((resolve) => {
-          let done = false;
+        ? r"""
+      if (cfg.method === 'GET' && !aborted) {
+        imageBody = await new Promise((resolve) => {
+          const img = new Image();
+          activeImage = img;
+          let settled = false;
           let timer = null;
+          const release = () => {
+            try {
+              img.onload = null;
+              img.onerror = null;
+              img.src = '';
+            } catch (_) {}
+            if (activeImage === img) activeImage = null;
+          };
           const finish = (value) => {
-            if (!done) { done = true; if (timer) clearTimeout(timer); resolve(value); }
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolve(value);
           };
-          const attempt = (left) => {
-            const img = new Image();
-            timer = setTimeout(() => {
-              if (left > 0) setTimeout(() => attempt(left - 1), 200);
-              else finish('');
-            }, 8000);
-            img.onload = () => {
-              try {
-                const side = Math.max(img.naturalWidth || 1, img.naturalHeight || 1);
-                const scale = Math.min(1, 480 / side);
-                const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
-                const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
-                const canvas = document.createElement('canvas');
-                canvas.width = w;
-                canvas.height = h;
-                canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-                finish(String(canvas.toDataURL('image/jpeg', 0.85).split(',')[1] || ''));
-              } catch (_) { finish(''); }
-            };
-            img.onerror = () => {
-              if (left > 0) setTimeout(() => attempt(left - 1), 300);
-              else finish('');
-            };
-            img.src = cfg.url;
+          // 超时后把 img.src 清空，让 WebKit 真正中止该图片请求；只清 handler
+          // 不会取消底层连接，慢站点的请求会一直占用连接池。
+          timer = setTimeout(() => {
+            release();
+            finish('');
+          }, 8000);
+          img.onload = () => {
+            try {
+              const side = Math.max(img.naturalWidth || 1, img.naturalHeight || 1);
+              const scale = Math.min(1, 480 / side);
+              const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+              const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+              const data = String(canvas.toDataURL('image/jpeg', 0.85).split(',')[1] || '');
+              release();
+              finish(data);
+            } catch (_) {
+              release();
+              finish('');
+            }
           };
-          attempt(1);
+          img.onerror = () => {
+            release();
+            finish('');
+          };
+          img.src = cfg.url;
         });
         if (imageBody) {
           window[cfg.channel].postMessage(JSON.stringify({
@@ -486,23 +527,46 @@ final class BrowserSession {
           return;
         }
       }
-'''
+"""
         : '';
     // 同步返回普通字符串，异步 fetch 结果通过 JavaScriptChannel 回传，
     // 避免 WKWebView 无法序列化 Promise 导致 FWFEvaluateJavaScriptError。
+    // 整个请求带 AbortController 与统一超时：超时或 App 主动取消时中止底层
+    // 请求，避免挂起的 fetch/图片占满 WebView 连接池导致后续封面永远排队。
     return '''
 (function () {
   const cfg = $config;
+  window.__mgCancel = window.__mgCancel || {};
   (async () => {
+    let activeImage = null;
+    let aborted = false;
+    const controller = new AbortController();
+    const cancel = () => {
+      aborted = true;
+      if (activeImage) {
+        try {
+          activeImage.onload = null;
+          activeImage.onerror = null;
+          activeImage.src = '';
+        } catch (_) {}
+        activeImage = null;
+      }
+      try { controller.abort(); } catch (_) {}
+    };
+    window.__mgCancel[cfg.id] = cancel;
+    const abortTimer = setTimeout(cancel, cfg.timeout);
     try {
-      const init = { method: cfg.method, credentials: 'same-origin', headers: cfg.headers };
+      const init = { method: cfg.method, credentials: 'same-origin', headers: cfg.headers, signal: controller.signal };
       if (cfg.body && cfg.method !== 'GET' && cfg.method !== 'HEAD') {
         const bin = atob(cfg.body);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         init.body = bytes;
       }
-$imageScript      const res = await fetch(cfg.url, init);
+      let imageBody = '';
+$imageScript
+      if (aborted) throw new Error('aborted');
+      const res = await fetch(cfg.url, init);
       const buf = new Uint8Array(await res.arrayBuffer());
       let raw = '';
       for (let i = 0; i < buf.length; i += 0x8000) {
@@ -516,8 +580,13 @@ $imageScript      const res = await fetch(cfg.url, init);
       }));
     } catch (err) {
       try {
-        window[cfg.channel].postMessage(JSON.stringify({ id: cfg.id, error: String(err) }));
+        window[cfg.channel].postMessage(JSON.stringify({ id: cfg.id, error: aborted ? 'aborted' : String(err) }));
       } catch (_) {}
+    } finally {
+      clearTimeout(abortTimer);
+      if (window.__mgCancel && window.__mgCancel[cfg.id] === cancel) {
+        try { delete window.__mgCancel[cfg.id]; } catch (_) { window.__mgCancel[cfg.id] = null; }
+      }
     }
   })();
   return 'ok';
@@ -551,9 +620,8 @@ $imageScript      const res = await fetch(cfg.url, init);
   }
 
   /// 顶层常驻覆盖层：验证时显示完整 WebView，隐藏后以 1x1 透明视图保活会话。
-  static Widget overlay({required Widget child}) => _BrowserSessionOverlay(
-        child: child,
-      );
+  static Widget overlay({required Widget child}) =>
+      _BrowserSessionOverlay(child: child);
 }
 
 class _BrowserSessionOverlay extends StatelessWidget {

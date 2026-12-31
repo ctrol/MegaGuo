@@ -538,3 +538,87 @@ func TestBrowserChannelQueueWaitDoesNotConsumeTimeout(t *testing.T) {
 		t.Fatal("等待排队请求完成超时")
 	}
 }
+
+func TestBrowserChannelDispatchesDocumentBeforeImages(t *testing.T) {
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	const images = 3
+	imageDone := make(chan HTTPResponse, images)
+	for i := 0; i < images; i++ {
+		go func(index int) {
+			resp, _, _ := channel.roundTripOnce(context.Background(), HTTPRequest{
+				Method:  "GET",
+				URL:     fmt.Sprintf("https://www.seedhub.cc/uploads/poster-%d.jpg", index),
+				Header:  map[string]string{"Accept": "image/jpeg"},
+				Timeout: 2 * time.Second,
+			})
+			imageDone <- resp
+		}(i)
+	}
+	waitPending := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			channel.mu.Lock()
+			pending := len(channel.pending)
+			channel.mu.Unlock()
+			if pending == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("等待 %d 个待处理请求超时", want)
+	}
+	waitPending(images)
+	docDone := make(chan error, 1)
+	go func() {
+		_, _, err := channel.roundTripOnce(context.Background(), HTTPRequest{
+			Method:  "GET",
+			URL:     "https://www.seedhub.cc/categories/1/movies/",
+			Header:  map[string]string{"Accept": "text/html"},
+			Timeout: 2 * time.Second,
+		})
+		docDone <- err
+	}()
+	waitPending(images + 1)
+
+	first := channel.pendingRequestsLimit(1)
+	if len(first) != 1 || !first[0].Document {
+		t.Fatalf("页面文档请求应优先于封面派发，实际 %+v", first)
+	}
+	if first[0].TimeoutMS != 2000 {
+		t.Fatalf("应把请求超时透传给浏览器脚本，实际 %d", first[0].TimeoutMS)
+	}
+	channel.complete(first[0].ID, browserChannelResult{
+		Status: 200,
+		Body:   base64.StdEncoding.EncodeToString([]byte("<html>ok</html>")),
+		URL:    first[0].URL,
+	})
+	select {
+	case err := <-docDone:
+		if err != nil {
+			t.Fatalf("页面文档请求应成功: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待页面文档请求完成超时")
+	}
+
+	rest := channel.pendingRequestsLimit(images)
+	if len(rest) != images {
+		t.Fatalf("剩余封面请求应全部派发，实际 %d", len(rest))
+	}
+	for _, req := range rest {
+		channel.complete(req.ID, browserChannelResult{
+			Status: 200,
+			Body:   base64.StdEncoding.EncodeToString([]byte("ok")),
+			URL:    req.URL,
+		})
+	}
+	for i := 0; i < images; i++ {
+		select {
+		case <-imageDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("等待封面请求完成超时")
+		}
+	}
+}

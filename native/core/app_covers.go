@@ -667,7 +667,7 @@ func (cache *nativeCoverCache) writeCoverFile(filePath string, data []byte) erro
 }
 
 func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, referer, fallback string, call *nativeCoverCall) {
-	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 90*time.Second)
+	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 75*time.Second)
 	defer cancel()
 	var data []byte
 	var err error
@@ -744,6 +744,9 @@ func (cache *nativeCoverCache) download(ctx context.Context, source, address, re
 					"Accept":     "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5",
 				},
 				Limit: nativeCoverMaxBytes,
+				// 单次尝试给 20 秒：浏览器侧按同一预算中止挂起的图片/网络请求，
+				// 不把 WebView 连接池与封面并发槽位耗在慢请求上。
+				Timeout: 20 * time.Second,
 			}
 			// 站点响应较慢或偶发 403 时，给单张封面一次重试机会，避免空白占位。
 			var response HTTPResponse
@@ -1186,7 +1189,7 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 }
 
 func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDrama, referer string, call *nativeMemoryCoverCall) {
-	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 90*time.Second)
+	ctx, cancel := context.WithTimeout(withProxySource(context.Background(), source), 75*time.Second)
 	defer cancel()
 	var data []byte
 	var err error

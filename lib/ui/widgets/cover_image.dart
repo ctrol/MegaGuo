@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -255,6 +256,8 @@ class _CoverImageState extends State<CoverImage>
   bool _retryQueued = false;
   bool _cacheRecovered = false;
   CoverAsset? _failedAsset;
+  Timer? _autoRetryTimer;
+  int _autoRetries = 0;
 
   @override
   void initState() {
@@ -304,6 +307,8 @@ class _CoverImageState extends State<CoverImage>
       _resolvedAsset = null;
       _failed = _retryOnFailure = _cacheRecovered = false;
       _failedAsset = null;
+      _autoRetries = 0;
+      _cancelAutoRetry();
       _revision = widget.repository.catalogUpdates.coverRevision(
         widget.drama.id,
       );
@@ -350,6 +355,7 @@ class _CoverImageState extends State<CoverImage>
 
   @override
   void dispose() {
+    _cancelAutoRetry();
     _request?.cancel();
     _resetFade();
     widget.repository.catalogUpdates.removeDramaListener(
@@ -360,6 +366,7 @@ class _CoverImageState extends State<CoverImage>
   }
 
   void _load({bool allowCached = true}) {
+    _cancelAutoRetry();
     _request?.cancel();
     _request = null;
     final token = ++_loadToken;
@@ -396,6 +403,7 @@ class _CoverImageState extends State<CoverImage>
     future.then(
       (asset) {
         if (!mounted || token != _loadToken) return;
+        _autoRetries = 0;
         setState(() {
           _loading = false;
           _loadFailed = false;
@@ -403,14 +411,51 @@ class _CoverImageState extends State<CoverImage>
           _previousAsset = null;
         });
       },
-      onError: (Object _) {
+      onError: (Object error) {
         if (!mounted || token != _loadToken) return;
         setState(() {
           _loading = false;
           _loadFailed = true;
         });
+        _scheduleAutoRetry(error, token);
       },
     );
+  }
+
+  void _cancelAutoRetry() {
+    _autoRetryTimer?.cancel();
+    _autoRetryTimer = null;
+  }
+
+  /// 封面超时或临时失败后自动补一次：批量加载更多时后排封面可能因为连接被
+  /// 占用而超时，队列清空后重试即可恢复，避免一直停留在空白占位。
+  /// 仅重试超时、连接类临时错误；403/验证失效等确定性失败不重试。
+  void _scheduleAutoRetry(Object error, int token) {
+    if (_autoRetries >= 2 || !_shouldAutoRetry(error)) return;
+    _autoRetries++;
+    _cancelAutoRetry();
+    _autoRetryTimer = Timer(Duration(milliseconds: 1200 * _autoRetries), () {
+      if (!mounted || token != _loadToken) return;
+      unawaited(_retry(null, force: false));
+    });
+  }
+
+  static bool _shouldAutoRetry(Object error) {
+    final message = error is AppFailure ? error.rawMessage : '$error';
+    for (final blocked in const [
+      '403',
+      '404',
+      '410',
+      '站点',
+      '验证',
+      '访问凭证',
+      '地址无效',
+      '无效地址',
+      '文件过大',
+    ]) {
+      if (message.contains(blocked)) return false;
+    }
+    return true;
   }
 
   void _metadataChanged() {
@@ -435,7 +480,8 @@ class _CoverImageState extends State<CoverImage>
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _retry(CoverAsset? asset) async {
+  Future<void> _retry(CoverAsset? asset, {bool force = true}) async {
+    _cancelAutoRetry();
     if (asset?.path case final filePath?) {
       await ResizeImage.resizeIfNeeded(
         widget.decodeWidth,
@@ -466,7 +512,7 @@ class _CoverImageState extends State<CoverImage>
       _attachFuture(
         widget.repository.cover(
           widget.repository.catalogUpdates.current(widget.drama),
-          force: true,
+          force: force,
         ),
         token,
       );

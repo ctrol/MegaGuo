@@ -15,8 +15,15 @@ void main() {
     expect(script, contains('credentials: \'same-origin\''));
     expect(script, isNot(contains('secret')));
     expect(script, contains('Accept'));
-    expect(script, isNot(contains('async () => {'
-        '\n  return')));
+    expect(
+      script,
+      isNot(
+        contains(
+          'async () => {'
+          '\n  return',
+        ),
+      ),
+    );
   });
 
   test('POST 请求将 base64 内容解码为字节数组', () {
@@ -72,12 +79,18 @@ void main() {
       headers: const {'Accept': 'image/webp,image/jpeg'},
       body: '',
       imagePreview: true,
+      timeoutMs: 20000,
     );
     expect(script, contains('"image":true'));
     expect(script, contains('new Image()'));
     expect(script, contains("toDataURL('image/jpeg', 0.85)"));
     expect(script, contains('}, 8000)'));
+    expect(script, contains('img.src = \'\';'));
     expect(script, contains('const res = await fetch(cfg.url, init)'));
+    expect(script, contains('new AbortController()'));
+    expect(script, contains('window.__mgCancel'));
+    expect(script, contains('signal: controller.signal'));
+    expect(script, contains('"timeout":20000'));
 
     final plain = BrowserSession.buildFetchScript(
       id: 'js-6',
@@ -91,8 +104,19 @@ void main() {
   });
 
   test('站点验证类错误识别覆盖新旧文案', () {
-    expect(BrowserSession.isVerificationError('SeedHub HTTP 403：站点访问凭证已失效，请在「模块」中打开站点验证后重试'), isTrue);
-    expect(BrowserSession.isVerificationError('SeedHub HTTP 403：站点要求浏览器验证'), isTrue);
-    expect(BrowserSession.isVerificationError('SeedHub HTTP 500：站点返回异常状态'), isFalse);
+    expect(
+      BrowserSession.isVerificationError(
+        'SeedHub HTTP 403：站点访问凭证已失效，请在「模块」中打开站点验证后重试',
+      ),
+      isTrue,
+    );
+    expect(
+      BrowserSession.isVerificationError('SeedHub HTTP 403：站点要求浏览器验证'),
+      isTrue,
+    );
+    expect(
+      BrowserSession.isVerificationError('SeedHub HTTP 500：站点返回异常状态'),
+      isFalse,
+    );
   });
 }

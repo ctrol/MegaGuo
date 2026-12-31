@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ type browserChannel struct {
 	mu          sync.Mutex
 	active      bool
 	nextID      int64
+	nextSeq     int64
 	pending     map[string]*browserChannelJob
 	needsVerify atomic.Bool
 }
@@ -28,15 +30,18 @@ type browserChannelJob struct {
 	done       chan browserChannelResult
 	ready      chan struct{}
 	dispatched bool
+	document   bool
+	sequence   int64
 }
 
 type browserChannelRequest struct {
-	ID       string            `json:"id"`
-	Method   string            `json:"method"`
-	URL      string            `json:"url"`
-	Headers  map[string]string `json:"headers"`
-	Body     string            `json:"body"`
-	Document bool              `json:"document"`
+	ID        string            `json:"id"`
+	Method    string            `json:"method"`
+	URL       string            `json:"url"`
+	Headers   map[string]string `json:"headers"`
+	Body      string            `json:"body"`
+	Document  bool              `json:"document"`
+	TimeoutMS int               `json:"timeoutMs,omitempty"`
 }
 
 type browserChannelResult struct {
@@ -198,17 +203,29 @@ func (channel *browserChannel) pendingRequests() []browserChannelRequest {
 
 // pendingRequestsLimit 只派发窗口内尚未派发的请求。调用方按需拉取（如 App 侧
 // 同时只跑 4 个封面），避免一次性把整批封面取走、排队等待时间吃掉请求超时。
+// 派发顺序按「页面文档优先、其余先进先出」：加载更多时页面请求不能被一堆
+// 慢封面挡在后面，否则列表要等封面队列清空才会返回。
 func (channel *browserChannel) pendingRequestsLimit(limit int) []browserChannelRequest {
 	channel.mu.Lock()
 	defer channel.mu.Unlock()
-	result := make([]browserChannelRequest, 0, len(channel.pending))
+	jobs := make([]*browserChannelJob, 0, len(channel.pending))
 	for _, job := range channel.pending {
 		if job.dispatched {
 			continue
 		}
-		if limit > 0 && len(result) >= limit {
-			break
+		jobs = append(jobs, job)
+	}
+	sort.Slice(jobs, func(i, j int) bool {
+		if jobs[i].document != jobs[j].document {
+			return jobs[i].document
 		}
+		return jobs[i].sequence < jobs[j].sequence
+	})
+	if limit > 0 && len(jobs) > limit {
+		jobs = jobs[:limit]
+	}
+	result := make([]browserChannelRequest, 0, len(jobs))
+	for _, job := range jobs {
 		job.dispatched = true
 		if job.ready != nil {
 			close(job.ready)
@@ -261,28 +278,32 @@ func (channel *browserChannel) roundTripOnce(ctx context.Context, input HTTPRequ
 	if channel == nil || !channel.shouldRoute(input.URL) {
 		return HTTPResponse{}, false, nil
 	}
-	channel.mu.Lock()
-	channel.nextID++
-	id := fmt.Sprintf("bc-%d", channel.nextID)
-	job := &browserChannelJob{
-		request: browserChannelRequest{
-			ID:       id,
-			Method:   normalizeBrowserHTTPMethod(input.Method),
-			URL:      input.URL,
-			Headers:  input.Header,
-			Body:     base64.StdEncoding.EncodeToString(input.Body),
-			Document: isBrowserDocumentRequest(input),
-		},
-		done:  make(chan browserChannelResult, 1),
-		ready: make(chan struct{}),
-	}
-	channel.pending[id] = job
-	channel.mu.Unlock()
-
 	timeout := input.Timeout
 	if timeout <= 0 || timeout > 45*time.Second {
 		timeout = 45 * time.Second
 	}
+	document := isBrowserDocumentRequest(input)
+	channel.mu.Lock()
+	channel.nextID++
+	channel.nextSeq++
+	id := fmt.Sprintf("bc-%d", channel.nextID)
+	job := &browserChannelJob{
+		request: browserChannelRequest{
+			ID:        id,
+			Method:    normalizeBrowserHTTPMethod(input.Method),
+			URL:       input.URL,
+			Headers:   input.Header,
+			Body:      base64.StdEncoding.EncodeToString(input.Body),
+			Document:  document,
+			TimeoutMS: int(timeout / time.Millisecond),
+		},
+		done:     make(chan browserChannelResult, 1),
+		ready:    make(chan struct{}),
+		document: document,
+		sequence: channel.nextSeq,
+	}
+	channel.pending[id] = job
+	channel.mu.Unlock()
 	// 排队等待浏览器领取的时间不计入单次请求超时：加载更多时封面请求会成批
 	// 入队，若从入队就开始计时，排在后面的封面还没执行就已超时，表现为后续封面空白。
 	select {
