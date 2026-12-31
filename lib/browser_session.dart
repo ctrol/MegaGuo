@@ -254,7 +254,9 @@ final class BrowserSession {
           controller != null &&
           _inflight < _maxConcurrentFetches) {
         final need = _maxConcurrentFetches - _inflight;
-        final requests = await _native.browserFetchPending(limit: need);
+        final requests = await _native
+            .browserFetchPending(limit: need)
+            .timeout(const Duration(seconds: 5));
         if (requests.isEmpty) break;
         for (final request in requests) {
           if (!_active || !_foreground || controller == null) break;
@@ -303,7 +305,12 @@ final class BrowserSession {
     );
     try {
       final document = request['document'] as bool? ?? false;
-      final current = await web.currentUrl().catchError((_) => null);
+      // WebView 在主线程繁忙或页面正在导航时，currentUrl/runJavaScript 可能长时间
+      // 不返回；不设上限会让并发槽位被永久占住，后面的封面全部排队不加载。
+      final current = await web
+          .currentUrl()
+          .catchError((_) => null)
+          .timeout(const Duration(seconds: 5), onTimeout: () => null);
       // 图片等子资源请求不要因为当前页与目标 URL 主机不同而重载首页：
       // 一次 25 秒的首页重载会阻塞后续所有封面下载。
       if (current == null ||
@@ -332,7 +339,7 @@ final class BrowserSession {
         imagePreview: imagePreview,
         timeoutMs: timeoutMs,
       );
-      await web.runJavaScript(js);
+      await web.runJavaScript(js).timeout(const Duration(seconds: 8));
       // 与宿主侧超时对齐并留 3 秒余量；超时后主动取消 WebView 里挂起的
       // 图片/网络请求，避免被放弃的请求占满 WKWebView 同主机连接池，
       // 导致后续页面的封面一直排队不加载。
@@ -384,13 +391,15 @@ final class BrowserSession {
           }
         }
       }
-      await _native.browserFetchComplete(id, {
-        'status': status,
-        'headers': responseHeaders,
-        'body': body,
-        'url': result['url'] is String ? result['url'] : url,
-        if (result['error'] is String) 'error': result['error'],
-      });
+      await _native
+          .browserFetchComplete(id, {
+            'status': status,
+            'headers': responseHeaders,
+            'body': body,
+            'url': result['url'] is String ? result['url'] : url,
+            if (result['error'] is String) 'error': result['error'],
+          })
+          .timeout(const Duration(seconds: 5));
     } catch (error) {
       unawaited(_cancelJs(web, jsId));
       DiaryService.add(
@@ -398,7 +407,9 @@ final class BrowserSession {
         level: 'error',
         event: 'browser.fetch',
       );
-      await _native.browserFetchComplete(id, {'error': '$error'});
+      await _native
+          .browserFetchComplete(id, {'error': '$error'})
+          .timeout(const Duration(seconds: 5));
     } finally {
       _waiting.remove(jsId);
     }
@@ -407,9 +418,11 @@ final class BrowserSession {
   /// 通知页面取消仍在进行的图片/网络请求（页面内注册的 __mgCancel 回调）。
   Future<void> _cancelJs(WebViewController web, String jsId) async {
     try {
-      await web.runJavaScript(
-        "(function(){try{var f=window.__mgCancel&&window.__mgCancel['$jsId'];if(f)f();}catch(_){}return 'ok';})()",
-      );
+      await web
+          .runJavaScript(
+            "(function(){try{var f=window.__mgCancel&&window.__mgCancel['$jsId'];if(f)f();}catch(_){}return 'ok';})()",
+          )
+          .timeout(const Duration(seconds: 4));
     } catch (_) {}
   }
 
