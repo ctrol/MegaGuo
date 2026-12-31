@@ -486,7 +486,12 @@ final class BrowserSession {
             if (settled) return;
             settled = true;
             if (timer) clearTimeout(timer);
+            stopImage = null;
             resolve(value);
+          };
+          stopImage = () => {
+            release();
+            finish('');
           };
           // 超时后把 img.src 清空，让 WebKit 真正中止该图片请求；只清 handler
           // 不会取消底层连接，慢站点的请求会一直占用连接池。
@@ -539,10 +544,12 @@ final class BrowserSession {
   window.__mgCancel = window.__mgCancel || {};
   (async () => {
     let activeImage = null;
+    let stopImage = null;
     let aborted = false;
     const controller = new AbortController();
     const cancel = () => {
       aborted = true;
+      if (stopImage) stopImage();
       if (activeImage) {
         try {
           activeImage.onload = null;
