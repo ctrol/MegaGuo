@@ -207,7 +207,7 @@ final class BrowserSession {
     if (web == null) return;
     final id = request['id'] as String?;
     if (id == null) return;
-    final method = (request['method'] as String? ?? 'GET').toUpperCase();
+    final method = (request['method'] as String? ?? '').trim().toUpperCase();
     final url = request['url'] as String? ?? '';
     if (url.isEmpty) {
       await _native.browserFetchComplete(id, {'error': '请求地址为空'});
@@ -299,14 +299,24 @@ final class BrowserSession {
       'accept-encoding',
       'origin',
     };
+    // WKWebView 对空/非法 HTTP method 会抛 "Method is not a valid HTTP token"，
+    // 模块未显式指定 method 时 Go 侧可能传入空串，这里统一回退为 GET。
+    final normalizedMethod = method.trim().toUpperCase();
+    final tokenPattern = r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$";
+    final safeMethod = RegExp(tokenPattern).hasMatch(normalizedMethod)
+        ? normalizedMethod
+        : 'GET';
+    final headerToken = RegExp(tokenPattern);
     final safeHeaders = <String, String>{
       for (final entry in headers.entries)
-        if (!forbidden.contains(entry.key.toLowerCase()))
-          entry.key: entry.value,
+        if (!forbidden.contains(entry.key.toLowerCase()) &&
+            headerToken.hasMatch(entry.key.trim()) &&
+            !entry.value.contains(RegExp(r'[\r\n\0]')))
+          entry.key.trim(): entry.value,
     };
     final config = jsonEncode({
       'id': id,
-      'method': method,
+      'method': safeMethod,
       'url': url,
       'headers': safeHeaders,
       'body': body,

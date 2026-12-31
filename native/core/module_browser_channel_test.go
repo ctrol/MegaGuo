@@ -121,3 +121,46 @@ func TestBrowserChannelFollowsModuleDescriptor(t *testing.T) {
 		t.Fatal("未声明 browserSession 的域名不应走浏览器通道")
 	}
 }
+
+func TestBrowserChannelNormalizesMethod(t *testing.T) {
+	cases := map[string]string{
+		"":                "GET",
+		"   ":             "GET",
+		"get":             "GET",
+		" post ":          "POST",
+		"GET\r\nX-Evil: 1": "GET",
+		"中文":               "GET",
+	}
+	for input, want := range cases {
+		if got := normalizeBrowserHTTPMethod(input); got != want {
+			t.Errorf("normalizeBrowserHTTPMethod(%q) = %q, want %q", input, got, want)
+		}
+	}
+
+	channel := &browserChannel{pending: map[string]*browserChannelJob{}}
+	channel.setActive(true)
+	done := make(chan HTTPResponse, 1)
+	go func() {
+		resp, _, _ := channel.roundTrip(context.Background(), HTTPRequest{
+			Method: "", URL: "https://www.seedhub.cc/",
+		})
+		done <- resp
+	}()
+	var requests []browserChannelRequest
+	deadline := time.Now().Add(2 * time.Second)
+	for len(requests) == 0 && time.Now().Before(deadline) {
+		requests = channel.pendingRequests()
+		if len(requests) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if len(requests) != 1 || requests[0].Method != "GET" {
+		t.Fatalf("空 method 应归一化为 GET，实际 %+v", requests)
+	}
+	channel.complete(requests[0].ID, browserChannelResult{Status: 200, URL: requests[0].URL})
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待空 method 请求超时")
+	}
+}

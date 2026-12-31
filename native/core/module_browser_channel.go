@@ -100,6 +100,33 @@ func browserChannelURL(raw string) bool {
 	return err == nil && isBrowserChannelHost(parsed.Hostname())
 }
 
+// isValidBrowserHTTPMethod 按 RFC 7230 tchar 校验 HTTP method，
+// 避免空字符串或非法字符被送入 WebView fetch 时触发 "Method is not a valid HTTP token"。
+func isValidBrowserHTTPMethod(method string) bool {
+	if method == "" {
+		return false
+	}
+	for _, r := range method {
+		if r > 0x7f || !isBrowserHTTPTokenChar(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isBrowserHTTPTokenChar(r rune) bool {
+	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') ||
+		strings.ContainsRune("!#$%&'*+-.^_`|~", r)
+}
+
+func normalizeBrowserHTTPMethod(method string) string {
+	normalized := strings.ToUpper(strings.TrimSpace(method))
+	if !isValidBrowserHTTPMethod(normalized) {
+		return "GET"
+	}
+	return normalized
+}
+
 func isBrowserChallengeResponse(status int, header map[string][]string, body []byte) bool {
 	if status != 403 && status != 429 {
 		return false
@@ -191,7 +218,7 @@ func (channel *browserChannel) roundTrip(ctx context.Context, input HTTPRequest)
 	job := &browserChannelJob{
 		request: browserChannelRequest{
 			ID:      id,
-			Method:  input.Method,
+			Method:  normalizeBrowserHTTPMethod(input.Method),
 			URL:     input.URL,
 			Headers: input.Header,
 			Body:    base64.StdEncoding.EncodeToString(input.Body),

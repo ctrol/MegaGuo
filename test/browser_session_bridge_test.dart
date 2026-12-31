@@ -15,7 +15,8 @@ void main() {
     expect(script, contains('credentials: \'same-origin\''));
     expect(script, isNot(contains('secret')));
     expect(script, contains('Accept'));
-    expect(script, isNot(contains('async () => {' + '\n  return')));
+    expect(script, isNot(contains('async () => {'
+        '\n  return')));
   });
 
   test('POST 请求将 base64 内容解码为字节数组', () {
@@ -28,5 +29,23 @@ void main() {
     );
     expect(script, contains('atob(cfg.body)'));
     expect(script, contains('new Uint8Array(bin.length)'));
+  });
+
+  test('空或非法 HTTP method 回退 GET，非法请求头被剔除', () {
+    final script = BrowserSession.buildFetchScript(
+      id: 'js-3',
+      method: '',
+      url: 'https://www.seedhub.cc/',
+      headers: const {
+        'Accept': 'text/html',
+        'Bad Header': 'x',
+        'X-Broken': 'a\nb',
+      },
+      body: '',
+    );
+    expect(script, contains('"method":"GET"'));
+    expect(script, contains('Accept'));
+    expect(script, isNot(contains('Bad Header')));
+    expect(script, isNot(contains('X-Broken')));
   });
 }
