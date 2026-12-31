@@ -303,7 +303,8 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	if slices.Contains(input.AcceptJSONStatus, response.StatusCode) && !oversized && !blocked && json.Valid(data) {
 		return result, nil
 	}
-	if d.limiter != nil {
+	// 429/403 的脚本 Cookie 校验页不是限流，交给模块刷新凭证后立即重试。
+	if d.limiter != nil && !isScriptCookieChallenge(response.StatusCode, response.Header, data) {
 		d.limiter.observe(request, response)
 	}
 	isRedirect := input.NoRedirect && response.StatusCode >= 300 && response.StatusCode < 400

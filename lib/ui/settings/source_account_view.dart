@@ -440,28 +440,46 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
             ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
           ),
         for (var i = 0; i < _fields.length; i++)
-          FormTextField(
-            controller: _controllers[i],
-            focusNode: _focusNodes[i],
-            autofocus: i == 0,
-            enabled: !_busy,
-            obscure: _fields[i].obscure,
-            url: _fields[i].url,
-            multiline: _fields[i].multiline,
-            maxLength: _fields[i].effectiveMaxLength,
-            onSubmitted: _fields[i].multiline
-                ? null
-                : (_) {
-                    if (i + 1 < _focusNodes.length) {
-                      _focusNodes[i + 1].requestFocus();
-                    } else {
-                      _next();
-                    }
-                  },
-            decoration: InputDecoration(
-              labelText: _fields[i].label,
-              hintText: _fields[i].hint.isEmpty ? null : _fields[i].hint,
-            ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 标签单独放在输入框上方：主题的填充式输入框没有浮动标签的背景，
+              // 用 labelText 会让标签压在圆角边框线上，排版错位。
+              if (_fields[i].label.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 2, bottom: 6),
+                  child: Text(
+                    _fields[i].label,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              FormTextField(
+                controller: _controllers[i],
+                focusNode: _focusNodes[i],
+                autofocus: i == 0,
+                enabled: !_busy,
+                obscure: _fields[i].obscure,
+                url: _fields[i].url,
+                multiline: _fields[i].multiline,
+                maxLength: _fields[i].effectiveMaxLength,
+                onSubmitted: _fields[i].multiline
+                    ? null
+                    : (_) {
+                        if (i + 1 < _focusNodes.length) {
+                          _focusNodes[i + 1].requestFocus();
+                        } else {
+                          _next();
+                        }
+                      },
+                decoration: InputDecoration(
+                  hintText: _fields[i].hint.isEmpty ? null : _fields[i].hint,
+                ),
+              ),
+            ],
           ),
         if (_error case final error?)
           StaggeredEntrance(

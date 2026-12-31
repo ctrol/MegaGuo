@@ -76,6 +76,26 @@ func (d *Downloader) catalogResponseError(request *http.Request, response *http.
 	return fmt.Errorf("%s HTTP %d", host, response.StatusCode)
 }
 
+// isScriptCookieChallenge 识别站点用 HTTP 429/403 返回的前端脚本 Cookie 校验页
+// （页面很小，靠脚本请求换凭证接口后 reload）。这不是真正的频率限制；若按 429
+// 施加整分钟退避，模块无法立刻重新握手，用户只能干等重试失败。
+func isScriptCookieChallenge(status int, header http.Header, body []byte) bool {
+	if status != http.StatusTooManyRequests && status != http.StatusForbidden {
+		return false
+	}
+	if len(body) == 0 || len(body) > 16*1024 {
+		return false
+	}
+	if !strings.Contains(strings.ToLower(header.Get("Content-Type")), "html") {
+		return false
+	}
+	page := strings.ToLower(string(body))
+	if !strings.Contains(page, "<script") {
+		return false
+	}
+	return strings.Contains(page, "sessionstorage") && strings.Contains(page, "location.reload")
+}
+
 type requestLimiter struct {
 	concurrency        int
 	active             int
