@@ -86,6 +86,8 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 
 ## 站源模块
 
+完整的站源模块开发规则见 [MODULE_DEVELOPMENT.md](MODULE_DEVELOPMENT.md)（与 `ctrol/ModuleBase` 同步）。
+
 站源是运行时加载的 JS 模块，当前支持模块接口第 `1`、`2`、`3` 版（清单里的 `api` 填 `1`、`2` 或 `3`；`dynamicHosts` 等第 2 版能力须填 `2`，`torrent` 等第 3 版能力须填 `3`）。
 
 - 位置：数据目录下的 `modules/<模块标识>/`，应用启动时加载。Windows 的数据目录是 `%APPDATA%\<包名>`，便携版是程序旁的 `userdata`。

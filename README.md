@@ -200,4 +200,4 @@ Windows 管理员可按需为本次运行启用小型内存转储，默认关闭
 
 ## 开发
 
-构建、测试、架构和发布流程见 [DEVELOPMENT.md](DEVELOPMENT.md)，参与开发和编写社区站源见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+构建、测试、架构和发布流程见 [DEVELOPMENT.md](DEVELOPMENT.md)，参与开发和编写社区站源见 [CONTRIBUTING.md](CONTRIBUTING.md)，**站源模块开发引导参考文件见 [MODULE_DEVELOPMENT.md](MODULE_DEVELOPMENT.md)**（与 `ctrol/ModuleBase` 仓库保持同步），版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。
