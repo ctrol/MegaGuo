@@ -44,7 +44,7 @@ final class IpaUpdater: NSObject, URLSessionDownloadDelegate {
         return
       }
       let scheme = args["app"] as? String == "sidestore" ? "sidestore://source?url=" : "altstore://source?url="
-      let allowed = CharacterSet.urlQueryAllowed.subtracting(charactersIn: "?&=#")
+      let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "?&=#"))
       guard let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed),
             let target = URL(string: scheme + encoded) else {
         result(false)
