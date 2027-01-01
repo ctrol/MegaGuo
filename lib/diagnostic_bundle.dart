@@ -37,6 +37,7 @@ class DiagnosticBundle {
     required String? previous,
     required Map<String, Object> environment,
     String? dumpLogPath,
+    String? logDirectory,
   }) => Isolate.run(() async {
     final archive = Archive();
     final groups = <String, StringBuffer>{};
@@ -91,6 +92,26 @@ class DiagnosticBundle {
       archive.addFile(
         ArchiveFile.string('crash/report.json', jsonEncode(crashes)),
       );
+    }
+    if (logDirectory != null) {
+      // 附上 MetricKit 崩溃诊断的调用栈（原生侧写入 logs/crash-*.json），
+      // 便于分析 LiveContainer 等拿不到系统 .ips 的闪退。
+      final pattern = RegExp(r'^crash-[0-9]{1,20}-[0-9]{1,4}\.json$');
+      try {
+        final dir = Directory(logDirectory);
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is! File) continue;
+          final name = path.basename(entity.path);
+          if (!pattern.hasMatch(name)) continue;
+          final length = await entity.length();
+          if (length <= 0 || length > 4 * 1024 * 1024) continue;
+          archive.addFile(
+            ArchiveFile.bytes('crash/$name', await entity.readAsBytes()),
+          );
+        }
+      } on FileSystemException {
+        // 目录不可读时忽略附加文件，日志仍然导出。
+      }
     }
     if (dumpLogPath != null) {
       final file = await previousDump(previous, dumpLogPath);

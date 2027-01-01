@@ -169,6 +169,7 @@ class _DiaryViewState extends State<DiaryView> {
         previous: previous,
         environment: runtime.environment,
         dumpLogPath: type == 'dump' ? logPath : null,
+        logDirectory: logPath == null ? null : File(logPath).parent.path,
       );
       if (!mounted || type == 'dump' && !runtime.canDump) return null;
       final saved = await FilePicker.saveFile(

@@ -230,6 +230,29 @@ void main() {
     },
   );
 
+  test('ZIP includes MetricKit crash stack files next to the log', () async {
+    await File(
+      '${dir.path}/crash-1798765080000-0.json',
+    ).writeAsString('{"callStacks":[]}');
+    await File('${dir.path}/crash-123.dmp').writeAsBytes([1, 2, 3]);
+    final bytes = await DiagnosticBundle.build(
+      const [],
+      current: DiaryService.currentRun,
+      previous: null,
+      environment: const {'platform': 'test'},
+      logDirectory: dir.path,
+    );
+    final zip = ZipDecoder().decodeBytes(bytes, verify: true);
+    expect(
+      zip.files.map((f) => f.name),
+      contains('crash/crash-1798765080000-0.json'),
+    );
+    expect(
+      zip.files.map((f) => f.name).where((n) => n.endsWith('.dmp')),
+      isEmpty,
+    );
+  });
+
   test(
     'privacy change rejects late environment responses and stops sampling',
     () async {

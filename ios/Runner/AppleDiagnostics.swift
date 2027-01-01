@@ -18,6 +18,7 @@ final class AppleDiagnostics: NSObject, MXMetricManagerSubscriber {
   private static var current: AppleDiagnostics?
   private let channel: FlutterMethodChannel
   private let since: Int64
+  private let directory: URL
   private let pressure = DispatchSource.makeMemoryPressureSource(
     eventMask: [.warning, .critical], queue: .main)
   private var warning: NSObjectProtocol?
@@ -82,7 +83,8 @@ final class AppleDiagnostics: NSObject, MXMetricManagerSubscriber {
         since = milliseconds(Date())
         try Data(String(since).utf8).write(to: marker, options: .atomic)
       }
-      let session = AppleDiagnostics(channel: channel, since: since)
+      pruneCrashStacks(at: directory)
+      let session = AppleDiagnostics(channel: channel, since: since, directory: directory)
       current = session
       ExceptionReport.start(directory: directory, run: run)
       session.start()
@@ -92,10 +94,55 @@ final class AppleDiagnostics: NSObject, MXMetricManagerSubscriber {
     }
   }
 
-  private init(channel: FlutterMethodChannel, since: Int64) {
+  private init(channel: FlutterMethodChannel, since: Int64, directory: URL) {
     self.channel = channel
     self.since = since
+    self.directory = directory
     super.init()
+  }
+
+  /// 只保留最近的几份崩溃调用栈文件，避免长期占用空间。
+  private static func pruneCrashStacks(at directory: URL) {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+      return
+    }
+    let stacks = names.filter { $0.hasPrefix("crash-") && $0.hasSuffix(".json") }.sorted()
+    guard stacks.count > 6 else { return }
+    for name in stacks.prefix(stacks.count - 6) {
+      unlink(directory.appendingPathComponent(name).path)
+    }
+  }
+
+  /// MetricKit 的崩溃诊断只给出计数；把异常类型、信号、终止原因与调用栈
+  /// 一并写入日志目录，诊断包会带上 crash/*.json，便于在 LiveContainer
+  /// 等拿不到系统 .ips 的场景里定位崩溃原因。
+  private func persistCrashStack(_ data: Data, index: Int, stamp: Int64) -> String? {
+    guard !data.isEmpty, data.count <= 4 * 1024 * 1024 else { return nil }
+    let name = "crash-\(stamp)-\(index).json"
+    do {
+      try data.write(to: directory.appendingPathComponent(name), options: .atomic)
+      return name
+    } catch {
+      return nil
+    }
+  }
+
+  private func crashDetail(_ crash: MXCrashDiagnostic, index: Int, stamp: Int64) -> String {
+    var parts: [String] = []
+    if let value = crash.exceptionType { parts.append("exceptionType=\(value)") }
+    if let value = crash.exceptionCode { parts.append("exceptionCode=\(value)") }
+    if let value = crash.signal { parts.append("signal=\(value)") }
+    if let value = crash.terminationReason {
+      parts.append("terminationReason=\(value.prefix(400))")
+    }
+    if let value = crash.virtualMemoryRegionInfo {
+      parts.append("vmInfo=\(value.prefix(400))")
+    }
+    let stack = crash.callStackTree.jsonRepresentation()
+    if let name = persistCrashStack(stack, index: index, stamp: stamp) {
+      parts.append("stack=\(name)")
+    }
+    return parts.joined(separator: " ")
   }
 
   private func start() {
@@ -132,11 +179,31 @@ final class AppleDiagnostics: NSObject, MXMetricManagerSubscriber {
   func didReceive(_ payloads: [MXDiagnosticPayload]) {
     for payload in payloads where milliseconds(payload.timeStampBegin) >= since {
       let time = payload.timeStampEnd
-      let crashes = payload.crashDiagnostics?.count ?? 0
+      let crashes = payload.crashDiagnostics ?? []
       let hangs = payload.hangDiagnostics?.count ?? 0
+      guard !crashes.isEmpty || hangs > 0 else { continue }
+      let stamp = milliseconds(time)
+      let details = crashes.enumerated().map { crashDetail($1, index: $0, stamp: stamp) }
       DispatchQueue.main.async { [weak self] in
-        if crashes > 0 { self?.send("apple.crash", time, "count=\(crashes)") }
-        if hangs > 0 { self?.send("apple.hang", time, "count=\(hangs)") }
+        guard let self else { return }
+        if !crashes.isEmpty {
+          var detail = "count=\(crashes.count)"
+          if let extra = details.first, !extra.isEmpty { detail += " " + extra }
+          self.send("apple.crash", time, detail)
+          // 同一批里若有多份崩溃诊断，其余调用栈也已写入 crash/*.json，
+          // 这里补记一条不带栈的摘要，避免把超长内容塞进单条日志。
+          for (index, crash) in crashes.enumerated().dropFirst() {
+            var other = "extra=\(index)"
+            if let type = crash.exceptionType { other += " exceptionType=\(type)" }
+            if let signal = crash.signal { other += " signal=\(signal)" }
+            if let reason = crash.terminationReason {
+              other += " terminationReason=\(reason.prefix(200))"
+            }
+            if !details[index].isEmpty { other += " " + details[index] }
+            self.send("apple.crash", time, other)
+          }
+        }
+        if hangs > 0 { self.send("apple.hang", time, "count=\(hangs)") }
       }
     }
   }
