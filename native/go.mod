@@ -3,6 +3,7 @@ module duanjuapp/native
 go 1.26.12
 
 require (
+	github.com/anacrolix/torrent v1.66.2
 	github.com/bogdanfinn/fhttp v0.6.9
 	github.com/bogdanfinn/tls-client v1.16.0
 	github.com/dop251/goja v0.0.0-20261027234916-5f913d1693d9
@@ -29,7 +30,6 @@ require (
 	github.com/anacrolix/multiless v0.5.0 // indirect
 	github.com/anacrolix/stm v0.5.0 // indirect
 	github.com/anacrolix/sync v0.5.5-0.20251119100342-d78dd1f686f1 // indirect
-	github.com/anacrolix/torrent v1.66.2 // indirect
 	github.com/anacrolix/upnp v0.1.4 // indirect
 	github.com/andybalholm/brotli v1.2.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
@@ -108,3 +108,6 @@ require (
 	modernc.org/sqlite v1.21.1 // indirect
 	zombiezen.com/go/sqlite v0.13.1 // indirect
 )
+
+// MegaGuo 本地 fork：修复 anacrolix/dht 在 socket 失效时 panic 导致进程 abort（见 third_party/anacrolix-dht/server.go）
+replace github.com/anacrolix/dht/v2 => ./third_party/anacrolix-dht
