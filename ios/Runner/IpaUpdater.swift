@@ -44,7 +44,8 @@ final class IpaUpdater: NSObject, URLSessionDownloadDelegate {
         return
       }
       let scheme = args["app"] as? String == "sidestore" ? "sidestore://source?url=" : "altstore://source?url="
-      guard let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+      let allowed = CharacterSet.urlQueryAllowed.subtracting(charactersIn: "?&=#")
+      guard let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed),
             let target = URL(string: scheme + encoded) else {
         result(false)
         return
@@ -119,7 +120,7 @@ final class IpaUpdater: NSObject, URLSessionDownloadDelegate {
     directory: URL,
     result: @escaping FlutterResult
   ) {
-    cancelPending()
+    cancel()
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     } catch {

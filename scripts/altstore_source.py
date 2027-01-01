@@ -24,6 +24,11 @@ CHANNELS = {
         'name': '魅果 每夜测试版',
         'subtitle': '每日自动构建的测试版更新源',
     },
+    'sideload': {
+        'identifier': 'com.megaguo.altstore.sideload',
+        'name': '魅果 侧载',
+        'subtitle': 'iOS 未签名侧载包更新源',
+    },
 }
 
 
@@ -79,6 +84,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--notes-file', type=Path)
     parser.add_argument('--description', default='')
+    parser.add_argument('--source-url', default='', help='覆盖源清单自身的 URL（用于非 Release 托管的源）')
     options = parser.parse_args()
 
     ipa = find_ipa(options.ipa)
@@ -134,7 +140,7 @@ def main():
     source = {
         'name': channel['name'],
         'identifier': channel['identifier'],
-        'sourceURL': source_url_for(
+        'sourceURL': options.source_url.strip() or source_url_for(
             options.channel, options.repository, options.tag, options.output.name
         ),
         'subtitle': channel['subtitle'],

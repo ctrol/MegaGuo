@@ -140,72 +140,24 @@ jobs:
             --title "镁果 iOS 侧载包（最新 ${VERSION}）" \
             --notes "最新版本 ${VERSION}，永久直链：https://github.com/${REPO}/releases/download/${STABLE}/megaguo-latest-ios-unsigned.ipa"
 
-          # 应用内检查更新读取的静态清单 + AltStore/SideStore 源清单
-          # raw.githubusercontent.com/<repo>/main/ios-update/v1/latest
-          # raw.githubusercontent.com/<repo>/main/altstore.json
-          VER_NUM=${VERSION%%+*}
-          BUILD_NUM=${VERSION##*+}
-          IPA_SIZE=$(stat -f%z "$IPA")
+          # AltStore / SideStore 侧载专用源（独立 identifier，不与正式版源冲突）
+          SOURCE_URL="https://raw.githubusercontent.com/${REPO}/main/altstore.json"
           ESCAPED_ASSET=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$BASENAME")
           IPA_URL="https://github.com/${REPO}/releases/download/${TAG}/${ESCAPED_ASSET}"
-          python3 - "$VERSION" "$VER_NUM" "$BUILD_NUM" "$IPA_SIZE" "$IPA_URL" "$REPO" "$TAG" <<'PY'
-import datetime
-import json
-import sys
+          python3 scripts/altstore_source.py \
+            --channel sideload \
+            --ipa "$IPA" \
+            --tag "$TAG" \
+            --repository "$REPO" \
+            --output altstore.json \
+            --source-url "$SOURCE_URL" \
+            --description "iOS 侧载包 ${VERSION}"
 
-version, ver_num, build_num, size, ipa_url, repo, tag = sys.argv[1:]
-icon_url = (
-    f"https://raw.githubusercontent.com/{repo}/main/ios/Runner/Assets.xcassets/"
-    "AppIcon.appiconset/Icon-App-1024x1024@1x.png"
-)
-source = {
-    "name": "魅果",
-    "subtitle": "iOS 侧载包",
-    "description": "魅果 MegaGuo iOS 侧载包，添加源后可在 AltStore / SideStore 内直接检查并安装更新。",
-    "website": f"https://github.com/{repo}",
-    "iconURL": icon_url,
-    "tintColor": "#7B5CF0",
-    "apps": [
-        {
-            "name": "魅果",
-            "bundleIdentifier": "com.megaguo.app",
-            "developerName": "ctrol",
-            "subtitle": "iOS 侧载包",
-            "localizedDescription": "魅果（MegaGuo）iOS 侧载版本，支持 AltStore / SideStore 自动更新。",
-            "iconURL": icon_url,
-            "tintColor": "#7B5CF0",
-            "category": "entertainment",
-            "screenshots": [],
-            "versions": [
-                {
-                    "version": ver_num,
-                    "buildVersion": build_num,
-                    "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "localizedDescription": f"iOS 侧载包 {version}",
-                    "downloadURL": ipa_url,
-                    "size": int(size),
-                    "minOSVersion": "15.5",
-                }
-            ],
-        }
-    ],
-}
-with open("altstore.json", "w", encoding="utf-8") as file:
-    json.dump(source, file, ensure_ascii=False, indent=2)
-    file.write("\n")
-latest = {
-    "version": version,
-    "url": f"https://github.com/{repo}/releases/tag/{tag}",
-    "downloadUrl": ipa_url,
-    "size": int(size),
-    "sourceUrl": f"https://raw.githubusercontent.com/{repo}/main/altstore.json",
-}
-import os
-os.makedirs("ios-update/v1", exist_ok=True)
-with open("ios-update/v1/latest", "w", encoding="utf-8") as file:
-    json.dump(latest, file, ensure_ascii=False)
-    file.write("\n")
-PY
+          # 应用内检查更新读取的静态清单：raw.githubusercontent.com/<repo>/main/ios-update/v1/latest
+          IPA_SIZE=$(stat -f%z "$IPA")
+          mkdir -p ios-update/v1
+          printf '{"version":"%s","url":"https://github.com/%s/releases/tag/%s","downloadUrl":"%s","size":%s,"sourceUrl":"%s"}\n' \
+            "$VERSION" "$REPO" "$TAG" "$IPA_URL" "$IPA_SIZE" "$SOURCE_URL" > ios-update/v1/latest
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add ios-update/v1/latest altstore.json
