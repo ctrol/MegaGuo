@@ -202,6 +202,8 @@ Windows 数据目录为 `%APPDATA%\<包名>`：`Runner.rc` 不设 CompanyName，
 
 接收端是 Cloudflare Worker `megaguo-update`（`worker/`，D1 数据库 `megaguo-stats`），地址在编译期由环境变量 `UPDATE_SERVER_URL` 经 `scripts/app_build.py` 注入 Go（CI 取仓库变量 `UPDATE_SERVER_URL`），没设时检查更新和使用统计都不发请求，fork 和本地构建默认不会连到这里。变量可填逗号分隔的多个地址，Go 按顺序尝试，前一个连不上或返回错误时换下一个；CI 里先填国内可直连的中转服务器，再填 Worker。Go 核心（`native/core/app_update.go`）的 `checkUpdate` 请求 `GET /v1/latest`，只读不写；`reportUsage` 请求 `POST /v1/ping`，按北京时间日期和随机编号在 `pings` 表里每天记一行。两者分别由设置里的「启动时检查更新」和「匿名使用统计」控制。各平台点「更新」都只打开发布页，应用内不下载安装包。Worker 每小时从 GitHub 读取最新 Release 写入 `meta` 表。改 Worker 后在 `worker/` 下运行 `npx wrangler deploy`。
 
+iOS 侧载构建（`.github/workflows/build-ios-ipa.yml`）使用独立的静态更新清单，不经过 Worker，也不影响正式版 `app-v*` 更新通道：构建时注入 `PROJECT_URL=https://github.com/ctrol/MegaGuo` 与指向 `ios-update` 目录的 `UPDATE_SERVER_URL`（先 gh-proxy 镜像再 raw 直链），构建成功后自动完成三件事——为 `megaguo-<version>-ios-unsigned.ipa` 创建预发布 `ios-v<version中的+改为->` 并上传 IPA；刷新固定预发布 `meiguo-ios-sideload` 的 `megaguo-latest-ios-unsigned.ipa` 资产，作为免登录永久直链；把 `{"version":"...","url":"https://github.com/ctrol/MegaGuo/releases/tag/ios-v..."}` 写入 `ios-update/v1/latest` 并推回 main。`checkUpdate` 按该清单的 `url` 前缀校验项目归属，再按平台拼出 `releases/download/<tag>/megaguo-<version>-ios-unsigned.ipa`，「加速下载」复用既有 gh-proxy 镜像测速。清单提交带 `[skip ci]` 且不在构建触发路径内，不会循环触发。
+
 在 `worker/` 下查询（`--remote` 查线上库）：
 
 ~~~sh

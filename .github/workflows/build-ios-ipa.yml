@@ -131,7 +131,7 @@ jobs:
             gh release create "$STABLE" --repo "$REPO" --prerelease \
               --title "镁果 iOS 侧载包（最新）" --notes "最新版本 ${VERSION}"
           fi
-          for id in $(gh release view "$STABLE" --repo "$REPO" --json assets -q '.assets[].id'); do
+          for id in $(gh api "repos/$REPO/releases/tags/$STABLE" -q '.assets[].id'); do
             gh api -X DELETE "repos/$REPO/releases/assets/$id" >/dev/null
           done
           cp "$IPA" dist/ios/megaguo-latest-ios-unsigned.ipa
