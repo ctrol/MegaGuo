@@ -19,13 +19,16 @@ on:
       - '.github/workflows/build-ios-ipa.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-ipa-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
+  PROJECT_URL: https://github.com/ctrol/MegaGuo
+  # 侧载包使用独立的静态更新清单（不干扰 app-v* 正式版更新通道），优先走 gh-proxy 镜像
+  UPDATE_SERVER_URL: https://gh-proxy.org/https://raw.githubusercontent.com/ctrol/MegaGuo/main/ios-update,https://raw.githubusercontent.com/ctrol/MegaGuo/main/ios-update
   GOPROXY: https://proxy.golang.org,direct
   GOSUMDB: sum.golang.org
   PYTHONUTF8: '1'
@@ -99,3 +102,52 @@ jobs:
           path: dist/ios/*
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish IPA to GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          IPA=$(ls dist/ios/megaguo-*-ios-unsigned.ipa | head -1)
+          BASENAME=$(basename "$IPA")
+          VERSION=${BASENAME#megaguo-}
+          VERSION=${VERSION%-ios-unsigned.ipa}
+          TAG="ios-v${VERSION//+/-}"
+          NOTES="魅果 iOS 侧载包 ${VERSION}（未签名，自动构建）。可直接下载安装；应用内「检查更新」也会提示该版本。"
+
+          # 每个版本一个独立 Release，供应用内检查更新按版本拼出下载直链
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "$IPA" --repo "$REPO" --prerelease \
+              --title "魅果 iOS 侧载 ${VERSION}" --notes "$NOTES"
+          fi
+
+          # 固定 Release：始终指向最新侧载包，提供免登录的永久直链
+          STABLE=meiguo-ios-sideload
+          if ! gh release view "$STABLE" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$STABLE" --repo "$REPO" --prerelease \
+              --title "镁果 iOS 侧载包（最新）" --notes "最新版本 ${VERSION}"
+          fi
+          for id in $(gh release view "$STABLE" --repo "$REPO" --json assets -q '.assets[].id'); do
+            gh api -X DELETE "repos/$REPO/releases/assets/$id" >/dev/null
+          done
+          cp "$IPA" dist/ios/megaguo-latest-ios-unsigned.ipa
+          gh release upload "$STABLE" dist/ios/megaguo-latest-ios-unsigned.ipa --repo "$REPO" --clobber
+          gh release edit "$STABLE" --repo "$REPO" \
+            --title "镁果 iOS 侧载包（最新 ${VERSION}）" \
+            --notes "最新版本 ${VERSION}，永久直链：https://github.com/${REPO}/releases/download/${STABLE}/megaguo-latest-ios-unsigned.ipa"
+
+          # 应用内检查更新读取的静态清单：raw.githubusercontent.com/<repo>/main/ios-update/v1/latest
+          mkdir -p ios-update/v1
+          printf '{"version":"%s","url":"https://github.com/%s/releases/tag/%s"}\n' \
+            "$VERSION" "$REPO" "$TAG" > ios-update/v1/latest
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ios-update/v1/latest
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: 更新 iOS 侧载版本清单 ${VERSION} [skip ci]"
+            git push origin HEAD:main
+          fi
