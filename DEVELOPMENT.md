@@ -152,6 +152,7 @@ Go 核心在 `engine.mu` 保护下用 `shareCatalogLocked` 获取只读列表，
 - 分集（`chapters`）还可携带可选的种子信息字段：`seeders`（做种数）、`leechers`（下载数）、`resolution`（清晰度，如 `4K`、`1080P`）、`listedAt`（收录时间，`YYYY/MM/DD`）、`tags`（标签数组，如 `["中字"]`）。任一处分集带这些字段时，详情页会在每条种子下展示大小、清晰度、做种/下载与收录时间，并提供清晰度、中字筛选和做种最多、下载最多、最新收录、文件最大排序；筛选排序只在本地展示层生效，分集 ID、播放和续播逻辑不变。
 - `resolveMedia` 还可返回 `torrentUrl`（须命中模块 `hosts` 白名单，由宿主下载 `.torrent`，上限 16 MiB），或仅给 `magnet` / `infoHash`（hex 40 位或 base32 32 位）。未指定 `fileIndex` 时宿主自动选取体积最大的视频文件。
 - BT 暂存数据放在 `cacheDir/bt`，不进备份与 WebDAV 同步。`anacrolix/torrent` 为 MPL 2.0，发行包需保留其许可声明与源码获取方式。
+- `anacrolix/dht/v2` 通过 `native/third_party/anacrolix-dht` 本地 fork 替换：上游在 UDP socket 失效时会 `panic: socket closed` 导致 iOS SIGABRT，fork 的 `serveUntilClosed` 改为记录日志并优雅退出。由于 DHT server 不会在本会话内自行重建，`Downloader.resetNetwork()`（`native/core/network_transport.go`）在网络切换、前台恢复或系统代理更新时会丢弃已失效的 BT 引擎，下次播放磁力时重新懒加载以恢复 DHT；`btResolveTimeout` 为 60 秒，Dart 侧 `resolve` / `fallback` 调用超时 120 秒，避免 BT 慢速被误报为「站源响应超时」。
 - 模块侧只需在 `resolveMedia` 返回 BT 字段，例如磁力搜索站按关键词返回结果后：
   ```js
   resolveMedia(task) {

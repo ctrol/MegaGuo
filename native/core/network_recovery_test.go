@@ -439,3 +439,31 @@ module.exports = {
 		}
 	})
 }
+
+type countingBTEngine struct {
+	closed atomic.Int32
+}
+
+func (e *countingBTEngine) Resolve(context.Context, btSource) (btTorrent, error) { return nil, nil }
+func (e *countingBTEngine) Status(string) (map[string]any, bool)                { return nil, false }
+func (e *countingBTEngine) Cancel(string) bool                                  { return false }
+func (e *countingBTEngine) Close() error {
+	e.closed.Add(1)
+	return nil
+}
+
+func TestResetNetworkRecreatesBTEngine(t *testing.T) {
+	d := &Downloader{}
+	bt := &countingBTEngine{}
+	d.btMu.Lock()
+	d.bt = bt
+	d.btMu.Unlock()
+
+	d.resetNetwork()
+	if bt.closed.Load() != 1 {
+		t.Fatalf("old BT engine close count = %d, want 1", bt.closed.Load())
+	}
+	if d.loadedBT() != nil {
+		t.Fatalf("BT engine was not cleared after network reset")
+	}
+}

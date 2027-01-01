@@ -1228,11 +1228,15 @@ class NativeRepository extends AppRepository {
                   ? 130
                   : action == 'danmaku'
                   ? 15
-                  : action == 'preload'
-                  ? 20
-                  : action == 'cover' || action == 'prepareCover'
-                  ? 85
-                  : 70,
+              : action == 'preload'
+              ? 20
+              // 磁力解析包含模块取磁力 + BT 获取种子信息，给足时间避免把 BT 慢速
+              // 误报成「站源响应超时」（BT 自身 60 秒超时会返回更准确的提示）
+              : action == 'resolve' || action == 'fallback'
+              ? 120
+              : action == 'cover' || action == 'prepareCover'
+              ? 85
+              : 70,
             ),
           );
       if (response['ok'] != true) {

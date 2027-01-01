@@ -81,6 +81,21 @@ func (d *Downloader) resetNetwork() {
 		direct.CloseIdleConnections()
 	}
 	castClient.CloseIdleConnections()
+	d.resetBTEngine()
+}
+
+// resetBTEngine 在网络切换或手动重置后丢弃 BT 引擎，下次使用磁力时重新懒加载。
+// iOS 网络回收会让 go-utp/DHT 的 UDP socket 失效；本地 fork 补丁避免了 panic，
+// 但 DHT server 不会在本会话内自行重建，只能靠重建引擎重新打开 DHT socket，
+// 否则会出现「站点显示种子很多，却一直获取不到种子信息」。
+func (d *Downloader) resetBTEngine() {
+	d.btMu.Lock()
+	old := d.bt
+	d.bt = nil
+	d.btMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 }
 
 func (d *Downloader) resetClientConnections(client *http.Client) {

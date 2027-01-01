@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const btResolveTimeout = 45 * time.Second
+const btResolveTimeout = 60 * time.Second
 
 func (stream *nativeStreamServer) nativeOpenBT(source, hash string, fileIndex int, fileName string) (string, string) {
 	address, token := stream.openEpisode(source, "", ProviderMedia{URL: btMagnetPrefix + hash})

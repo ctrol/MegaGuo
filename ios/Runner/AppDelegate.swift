@@ -326,6 +326,9 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     try? session.setCategory(.playback, mode: .moviePlayback)
     try? session.setActive(true)
     let p = AVPlayer()
+    // 同步播放请求（setRate:time:atHostTime:）要求该属性为 false；
+    // 默认 YES 会在 AirPlay 切到外部设备时抛 NSException，导致投屏失败。
+    p.automaticallyWaitsToMinimizeStalling = false
     p.allowsExternalPlayback = true
     p.usesExternalPlaybackWhileExternalScreenIsActive = true
     let layer = AVPlayerLayer(player: p)
@@ -356,14 +359,15 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
     notify()
   }
 
-  /// setRate(_:time:atHostTime:) 要求 AVPlayerItem 已 readyToPlay，否则会抛 NSException。
+  /// 直接设置 rate：与 setRate(_:time:atHostTime:) 传 .invalid 等价，
+  /// 但不走「同步播放请求」路径，避免 automaticallyWaitsToMinimizeStalling 触发 NSException。
   private func applyRate(_ rate: Float) {
     desiredRate = rate
     guard let p = player, p.currentItem?.status == .readyToPlay else {
       notify()
       return
     }
-    p.setRate(rate, time: .invalid, atHostTime: .invalid)
+    p.rate = rate
     notify()
   }
 
@@ -378,10 +382,10 @@ final class AirPlayController: NSObject, AVRoutePickerViewDelegate {
       Task { @MainActor [weak p] in
         await p?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         guard let p, p.currentItem?.status == .readyToPlay else { return }
-        p.setRate(rate, time: .invalid, atHostTime: .invalid)
+        p.rate = rate
       }
     } else {
-      p.setRate(rate, time: .invalid, atHostTime: .invalid)
+      p.rate = rate
     }
   }
 
