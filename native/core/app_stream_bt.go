@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const btResolveTimeout = 60 * time.Second
+var (
+	btResolveTimeout = 60 * time.Second
+	btResolveExtend  = 45 * time.Second
+)
 
 func (stream *nativeStreamServer) nativeOpenBT(source, hash string, fileIndex int, fileName string) (string, string) {
 	address, token := stream.openEpisode(source, "", ProviderMedia{URL: btMagnetPrefix + hash})
@@ -88,9 +91,7 @@ func (stream *nativeStreamServer) nativeServeBT(ctx context.Context, writer http
 		http.Error(writer, "BT 引擎不可用", http.StatusNotImplemented)
 		return
 	}
-	resolveCtx, cancel := context.WithTimeout(ctx, btResolveTimeout)
-	handle, err := client.Resolve(resolveCtx, btSource{Address: btMagnetPrefix + asset.btHash, Hash: asset.btHash, FileIndex: asset.btFile})
-	cancel()
+	handle, err := client.Resolve(ctx, btSource{Address: btMagnetPrefix + asset.btHash, Hash: asset.btHash, FileIndex: asset.btFile})
 	if err != nil {
 		http.Error(writer, err.Error(), http.StatusBadGateway)
 		return
@@ -177,9 +178,7 @@ func (engine *nativeEngine) nativeOpenBTPlayback(ctx context.Context, choice nat
 	if err != nil {
 		return nativePlan{}, err
 	}
-	resolveCtx, cancel := context.WithTimeout(ctx, btResolveTimeout)
-	handle, err := client.Resolve(resolveCtx, source)
-	cancel()
+	handle, err := client.Resolve(ctx, source)
 	if err != nil {
 		return nativePlan{}, err
 	}

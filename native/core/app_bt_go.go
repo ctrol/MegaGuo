@@ -6,19 +6,33 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/anacrolix/dht/v2"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 )
 
 // 站源磁力往往只带 1 个 tracker，移动网络下 UDP/DHT 又容易受限；
-// 给所有种子补充公共 tracker  tiers，显著加快找 peer 和首帧起播。
+// 补充分组公共 tracker  tiers，显著加快找 peer 和首帧起播。
+// 第一组使用已解析的 IP 直连地址，绕开国内 DNS 污染导致的域名解析失败。
 var btExtraTrackers = [][]string{
+	{
+		"udp://93.158.213.92:1337/announce",
+		"udp://91.216.110.53:451/announce",
+		"udp://34.66.57.33:80/announce",
+		"udp://5.255.124.190:6969/announce",
+		"udp://212.42.38.197:6969/announce",
+		"udp://74.119.149.136:6969/announce",
+		"udp://185.121.168.96:1337/announce",
+		"udp://185.243.218.213:80/announce",
+	},
 	{
 		"udp://tracker.opentrackr.org:1337/announce",
 		"udp://open.stealth.si:80/announce",
@@ -33,11 +47,50 @@ var btExtraTrackers = [][]string{
 	},
 }
 
+// DHT 引导节点优先使用已解析的公网 IP，避免国内 DNS 污染让路由表始终为空。
+var btBootstrapHostPorts = []string{
+	"199.59.148.96:6881",    // router.utorrent.com
+	"128.242.240.244:6881",  // router.bittorrent.com
+	"87.98.162.88:6881",     // dht.transmissionbt.com
+	"212.129.33.59:6881",    // dht.transmissionbt.com
+	"199.59.148.89:6881",    // dht.aelitis.com
+	"185.45.7.185:25401",    // dht.libtorrent.org
+	"router.utorrent.com:6881",
+	"router.bittorrent.com:6881",
+	"dht.transmissionbt.com:6881",
+	"dht.aelitis.com:6881",
+}
+
+func btDHTStartingNodes(network string) dht.StartingNodesGetter {
+	return func() ([]dht.Addr, error) {
+		var addrs []dht.Addr
+		for _, hostPort := range btBootstrapHostPorts {
+			if host, port, err := net.SplitHostPort(hostPort); err == nil && net.ParseIP(host) != nil {
+				if udpAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, port)); err == nil {
+					addrs = append(addrs, dht.NewAddr(udpAddr))
+				}
+			}
+		}
+		resolved, err := dht.ResolveHostPorts(btBootstrapHostPorts)
+		if err == nil {
+			addrs = append(addrs, resolved...)
+		}
+		if len(addrs) == 0 && err != nil {
+			return nil, err
+		}
+		return addrs, nil
+	}
+}
+
 type nativeBTEngine struct {
-	mu       sync.Mutex
-	client   *torrent.Client
-	storage  io.Closer
-	torrents map[string]*torrent.Torrent
+	mu           sync.Mutex
+	dataDir      string
+	client       *torrent.Client
+	storage      io.Closer
+	torrents     map[string]*torrent.Torrent
+	proxyURL     *url.URL
+	proxyEnabled bool
+	record       func(diagnosticEvent)
 }
 
 type nativeBTTorrent struct {
@@ -45,7 +98,7 @@ type nativeBTTorrent struct {
 	hash string
 }
 
-func newNativeBTEngine(dataDir string) (btEngine, error) {
+func newNativeBTEngine(dataDir string, proxyURL *url.URL, record func(diagnosticEvent)) (btEngine, error) {
 	config := torrent.NewDefaultClientConfig()
 	config.DataDir = filepath.Join(dataDir, "bt")
 	// 不使用默认的 .torrent.db（SQLite/bolt）保存分片完成记录：iOS 在
@@ -65,15 +118,56 @@ func newNativeBTEngine(dataDir string) (btEngine, error) {
 	config.PeriodicallyAnnounceTorrentsToDht = true
 	config.EstablishedConnsPerTorrent = 80
 	config.HalfOpenConnsPerTorrent = 40
+	config.DhtStartingNodes = btDHTStartingNodes
+	dialer, err := btProxyConfig(config, proxyURL)
+	if err != nil {
+		_ = storageImpl.Close()
+		return nil, err
+	}
 	client, err := torrent.NewClient(config)
 	if err != nil {
 		_ = storageImpl.Close()
 		return nil, err
 	}
-	return &nativeBTEngine{client: client, storage: storageImpl, torrents: map[string]*torrent.Torrent{}}, nil
+	if dialer != nil {
+		client.AddDialer(dialer)
+	}
+	return &nativeBTEngine{
+		dataDir:      dataDir,
+		client:       client,
+		storage:      storageImpl,
+		torrents:     map[string]*torrent.Torrent{},
+		proxyURL:     proxyURL,
+		proxyEnabled: proxyURL != nil,
+		record:       record,
+	}, nil
 }
 
 func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorrent, error) {
+	started := time.Now()
+	for attempt := 0; attempt < 2; attempt++ {
+		handle, hash, err := e.resolveOnce(ctx, source, attempt == 0)
+		if err == nil {
+			e.logResolve("bt.resolve", "info", hash, started, handle, nil)
+			return handle, nil
+		}
+		stats := e.resolveStats(hash)
+		if attempt == 0 && ctx.Err() == nil &&
+			stats.totalPeers == 0 && stats.activePeers == 0 && stats.halfOpenPeers == 0 {
+			e.logResolve("bt.resolve", "warning", hash, started, nil, err)
+			e.recordMessage("bt.rebuild", "warning", "reason=stale_socket")
+			if rebuildErr := e.rebuildClient(); rebuildErr != nil {
+				return nil, err
+			}
+			continue
+		}
+		e.logResolve("bt.resolve", "warning", hash, started, nil, err)
+		return nil, err
+	}
+	return nil, errors.New("获取种子信息超时，请检查磁力链接或网络")
+}
+
+func (e *nativeBTEngine) resolveOnce(ctx context.Context, source btSource, allowExtend bool) (btTorrent, string, error) {
 	var (
 		handle *torrent.Torrent
 		hash   string
@@ -83,7 +177,7 @@ func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorren
 		info, err := metainfo.Load(bytes.NewReader(source.Torrent))
 		if err != nil {
 			e.mu.Unlock()
-			return nil, errors.New("种子文件无效")
+			return nil, "", errors.New("种子文件无效")
 		}
 		hash = info.HashInfoBytes().String()
 		if existing, ok := e.torrents[hash]; ok {
@@ -92,7 +186,7 @@ func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorren
 			handle, err = e.client.AddTorrent(info)
 			if err != nil {
 				e.mu.Unlock()
-				return nil, fmt.Errorf("添加种子失败：%w", err)
+				return nil, "", fmt.Errorf("添加种子失败：%w", err)
 			}
 			handle.AddTrackers(btExtraTrackers)
 			e.torrents[hash] = handle
@@ -102,7 +196,7 @@ func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorren
 		if err != nil {
 			if source.Hash == "" {
 				e.mu.Unlock()
-				return nil, err
+				return nil, "", err
 			}
 			address = btMagnetPrefix + strings.ToLower(strings.TrimSpace(source.Hash))
 			normalized = strings.ToLower(strings.TrimSpace(source.Hash))
@@ -114,21 +208,127 @@ func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorren
 			handle, err = e.client.AddMagnet(address)
 			if err != nil {
 				e.mu.Unlock()
-				return nil, fmt.Errorf("添加磁力任务失败：%w", err)
+				return nil, "", fmt.Errorf("添加磁力任务失败：%w", err)
 			}
 			handle.AddTrackers(btExtraTrackers)
 			e.torrents[hash] = handle
 		}
 	}
 	e.mu.Unlock()
-	if handle.Info() == nil {
+	if handle.Info() != nil {
+		return &nativeBTTorrent{t: handle, hash: hash}, hash, nil
+	}
+	timer := time.NewTimer(btResolveTimeout)
+	defer timer.Stop()
+	for {
 		select {
 		case <-handle.GotInfo():
+			return &nativeBTTorrent{t: handle, hash: hash}, hash, nil
 		case <-ctx.Done():
-			return nil, errors.New("获取种子信息超时，请检查磁力链接或网络")
+			return nil, hash, errors.New("获取种子信息超时，请检查磁力链接或网络")
+		case <-timer.C:
+			stats := handle.Stats()
+			// 已经有 peer / 半开连接说明网络仍在推进，给一次宽限而不是直接判失败。
+			if allowExtend && (stats.TotalPeers > 0 || stats.ActivePeers > 0 || stats.HalfOpenPeers > 0) {
+				timer.Reset(btResolveExtend)
+				allowExtend = false
+				continue
+			}
+			return nil, hash, errors.New("获取种子信息超时，请检查磁力链接或网络")
 		}
 	}
-	return &nativeBTTorrent{t: handle, hash: hash}, nil
+}
+
+type btResolveCounts struct {
+	totalPeers    int
+	activePeers   int
+	halfOpenPeers int
+	seeders       int
+}
+
+func (e *nativeBTEngine) resolveStats(hash string) btResolveCounts {
+	e.mu.Lock()
+	handle := e.torrents[hash]
+	e.mu.Unlock()
+	if handle == nil {
+		return btResolveCounts{}
+	}
+	stats := handle.Stats()
+	return btResolveCounts{
+		totalPeers:    stats.TotalPeers,
+		activePeers:   stats.ActivePeers,
+		halfOpenPeers: stats.HalfOpenPeers,
+		seeders:       stats.ConnectedSeeders,
+	}
+}
+
+func (e *nativeBTEngine) recordMessage(event, level, message string) {
+	if e.record == nil {
+		return
+	}
+	e.record(diagnosticEvent{
+		Time:    time.Now(),
+		Level:   level,
+		Event:   event,
+		Message: message,
+	})
+}
+
+func (e *nativeBTEngine) logResolve(event, level, hash string, started time.Time, handle btTorrent, resolveErr error) {
+	if e.record == nil {
+		return
+	}
+	counts := btResolveCounts{}
+	if handle != nil {
+		stats := handle.(*nativeBTTorrent).t.Stats()
+		counts.totalPeers = stats.TotalPeers
+		counts.activePeers = stats.ActivePeers
+		counts.halfOpenPeers = stats.HalfOpenPeers
+		counts.seeders = stats.ConnectedSeeders
+	} else {
+		counts = e.resolveStats(hash)
+	}
+	shortHash := hash
+	if len(shortHash) > 8 {
+		shortHash = shortHash[:8]
+	}
+	proxyState := "off"
+	if e.proxyEnabled {
+		proxyState = "on"
+	}
+	message := fmt.Sprintf("hash=%s elapsed=%dms peers=%d active=%d halfopen=%d seeders=%d proxy=%s",
+		shortHash, time.Since(started).Milliseconds(), counts.totalPeers, counts.activePeers,
+		counts.halfOpenPeers, counts.seeders, proxyState)
+	if resolveErr != nil {
+		message += " result=timeout"
+	} else {
+		message += " result=ok"
+	}
+	e.recordMessage(event, level, message)
+}
+
+// rebuildClient 在 DHT socket 静默失效（0 peer 超时）时重建底层 BT 客户端，
+// 重新打开 UDP socket 与 DHT 引导，不影响对外持有的 btEngine 引用。
+func (e *nativeBTEngine) rebuildClient() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	fresh, err := newNativeBTEngine(e.dataDir, e.proxyURL, e.record)
+	if err != nil {
+		return err
+	}
+	updated := fresh.(*nativeBTEngine)
+	for _, handle := range e.torrents {
+		handle.Drop()
+	}
+	oldClient, oldStorage := e.client, e.storage
+	e.client, e.storage, e.torrents = updated.client, updated.storage, map[string]*torrent.Torrent{}
+	if oldClient != nil {
+		_ = oldClient.Close()
+	}
+	if oldStorage != nil {
+		_ = oldStorage.Close()
+	}
+	return nil
 }
 
 func (e *nativeBTEngine) Status(hash string) (map[string]any, bool) {

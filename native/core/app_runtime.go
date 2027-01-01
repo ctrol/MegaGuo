@@ -452,6 +452,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		duration = 10 * time.Second
 	} else if input.Action == "preload" {
 		duration = 15 * time.Second
+	} else if input.Action == "resolve" || input.Action == "fallback" || input.Action == "btResolve" {
+		// 磁力解析需要覆盖 DHT 引导、宽限等待与失效 socket 重建重试一次
+		duration = 160 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), duration)
 	defer cancel()

@@ -88,9 +88,7 @@ func (manager *nativeDownloads) transferBT(ctx context.Context, job nativeDownlo
 	if err != nil {
 		return nativeDownloadResult{}, err
 	}
-	resolveCtx, cancelResolve := context.WithTimeout(ctx, btResolveTimeout)
-	handle, err := client.Resolve(resolveCtx, source)
-	cancelResolve()
+	handle, err := client.Resolve(ctx, source)
 	if err != nil {
 		return nativeDownloadResult{}, err
 	}

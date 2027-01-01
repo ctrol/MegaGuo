@@ -86,7 +86,7 @@ func (d *Downloader) btClient() (btEngine, error) {
 	if d.cfg.cacheDir == "" {
 		return nil, errBTUnsupported
 	}
-	client, err := newNativeBTEngine(d.cfg.cacheDir)
+	client, err := newNativeBTEngine(d.cfg.cacheDir, d.proxyRouter.btProxy(), d.recordDiagnostic)
 	if err != nil {
 		return nil, err
 	}

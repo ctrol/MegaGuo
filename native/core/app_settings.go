@@ -149,6 +149,24 @@ func (router *proxyRouter) proxy(request *http.Request) (*url.URL, error) {
 	return router.resolveSystem(request)
 }
 
+// btProxy 返回用于 BT 出站的全局代理；BT 无站源上下文，因此只取非分组代理。
+func (router *proxyRouter) btProxy() *url.URL {
+	if router == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	request := (&http.Request{
+		URL: &url.URL{Scheme: "https", Host: "tracker.opentrackr.org"},
+	}).WithContext(ctx)
+	proxyURL, err := router.proxy(request)
+	if err != nil || proxyURL == nil {
+		return nil
+	}
+	clone := *proxyURL
+	return &clone
+}
+
 func (engine *nativeEngine) loadResourceSettings() {
 	settings := defaultResourceSettings()
 	file := filepath.Join(engine.directory, "resource-settings.json")
