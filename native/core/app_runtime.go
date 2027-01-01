@@ -306,6 +306,9 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	if err := os.MkdirAll(cache, 0700); err != nil {
 		return nil, err
 	}
+	// iOS 上把 Go 运行时写到标准错误的致命错误保存到日志目录，
+	// 便于分析后台崩溃（崩溃报告里只有 abort 调用栈）。
+	redirectStderr(directory)
 	moveLegacyNativeCache(directory, cache)
 	cfg := DefaultConfig()
 	cfg.dataDir = directory

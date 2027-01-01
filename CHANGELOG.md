@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.33+145
+
+- 已确认退后台崩溃是 Go 运行时触发 `fatal error` 后通过 `abort`（SIGABRT）终止，而非后台文件锁（`0xdead10cc`）。新版本在 iOS 上把 Go 的标准错误输出保存到 `logs/native-stderr.log`，崩溃后重新打开应用会在应用日志里摘录 `fatal error: …` 原因，诊断包 ZIP 的 `crash/` 目录也会附带完整的 `native-stderr.log`（含 goroutine 栈）。
+
 ## 2.0.32+144
 
 - 崩溃诊断增强：系统“分析数据”里看不到 LiveContainer 内 App 的崩溃报告时，应用会从 MetricKit 的崩溃诊断中记录异常类型、信号、终止原因（如 `0xdead10cc`）并把完整调用栈保存为 `crash-*.json`。

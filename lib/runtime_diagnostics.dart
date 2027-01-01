@@ -120,6 +120,7 @@ class RuntimeDiagnostics {
     if (!_checked) {
       _checked = true;
       _restoreExit(epoch).ignore();
+      _recordFatalStderr();
     }
     final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
     final platform = await _map('getDiagnosticEnvironment');
@@ -194,6 +195,39 @@ class RuntimeDiagnostics {
       normal: _previousNormal,
       previousPid: _previousPid,
     );
+  }
+
+  /// Go 运行时遇到 fatal error 会把原因和 goroutine 栈写到标准错误后 abort。
+  /// 原生侧每次启动会把上一份重定向输出轮换为 native-stderr.log.1，这里摘录
+  /// 关键部分记入应用日志，崩溃后重新打开应用即可直接看到原因。
+  void _recordFatalStderr() {
+    final file = File(path.join(_directory, 'native-stderr.log.1'));
+    unawaited(() async {
+      try {
+        if (await FileSystemEntity.type(file.path, followLinks: false) !=
+            FileSystemEntityType.file) {
+          return;
+        }
+        if (await file.length() > 256 * 1024) return;
+        final text = await file.readAsString();
+        final markers = ['fatal error:', 'panic:', 'fatal:', 'runtime: '];
+        var start = -1;
+        for (final marker in markers) {
+          final index = text.indexOf(marker);
+          if (index >= 0 && (start < 0 || index < start)) start = index;
+        }
+        if (start < 0) return;
+        var excerpt = text.substring(start, (start + 1200).clamp(0, text.length));
+        excerpt = excerpt.replaceAll(RegExp(r'\s+'), ' ').trim();
+        DiaryService.add(
+          'stderr=$excerpt',
+          event: 'apple.crash',
+          level: 'error',
+        );
+      } catch (_) {
+        // 读取失败不影响正常使用。
+      }
+    }());
   }
 
   static Future<Map<String, dynamic>?> readReport(

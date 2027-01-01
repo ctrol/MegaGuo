@@ -94,9 +94,12 @@ class DiagnosticBundle {
       );
     }
     if (logDirectory != null) {
-      // 附上 MetricKit 崩溃诊断的调用栈（原生侧写入 logs/crash-*.json），
-      // 便于分析 LiveContainer 等拿不到系统 .ips 的闪退。
-      final pattern = RegExp(r'^crash-[0-9]{1,20}-[0-9]{1,4}\.json$');
+      // 附上 MetricKit 崩溃诊断的调用栈（原生侧写入 logs/crash-*.json）与
+      // Go 运行时标准错误输出（native-stderr.log*），便于分析 LiveContainer
+      // 等拿不到系统 .ips 的闪退。
+      final pattern = RegExp(
+        r'^(crash-[0-9]{1,20}-[0-9]{1,4}\.json|native-stderr\.log(\.1)?)$',
+      );
       try {
         final dir = Directory(logDirectory);
         await for (final entity in dir.list(followLinks: false)) {

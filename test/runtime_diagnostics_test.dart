@@ -235,6 +235,8 @@ void main() {
       '${dir.path}/crash-1798765080000-0.json',
     ).writeAsString('{"callStacks":[]}');
     await File('${dir.path}/crash-123.dmp').writeAsBytes([1, 2, 3]);
+    await File('${dir.path}/native-stderr.log').writeAsString('current');
+    await File('${dir.path}/native-stderr.log.1').writeAsString('fatal error: x');
     final bytes = await DiagnosticBundle.build(
       const [],
       current: DiaryService.currentRun,
@@ -243,14 +245,11 @@ void main() {
       logDirectory: dir.path,
     );
     final zip = ZipDecoder().decodeBytes(bytes, verify: true);
-    expect(
-      zip.files.map((f) => f.name),
-      contains('crash/crash-1798765080000-0.json'),
-    );
-    expect(
-      zip.files.map((f) => f.name).where((n) => n.endsWith('.dmp')),
-      isEmpty,
-    );
+    final names = zip.files.map((f) => f.name);
+    expect(names, contains('crash/crash-1798765080000-0.json'));
+    expect(names, contains('crash/native-stderr.log'));
+    expect(names, contains('crash/native-stderr.log.1'));
+    expect(names.where((n) => n.endsWith('.dmp')), isEmpty);
   });
 
   test(
