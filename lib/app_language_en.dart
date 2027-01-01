@@ -1316,6 +1316,25 @@ const englishTexts = <String, String>{
   '忽略': 'Ignore',
   '加速下载': 'Mirror download',
   'GitHub 发布页': 'GitHub release',
+  'AltStore 更新': 'Update in AltStore',
+  'SideStore 更新': 'Update in SideStore',
+  '应用内下载': 'Download in app',
+  '正在下载安装包…': 'Downloading installer…',
+  '下载完成': 'Download complete',
+  '选择安装方式': 'Choose how to install',
+  '已在 AltStore 添加更新源，请在 AltStore 的「更新」中安装':
+      'Update source added to AltStore. Install it from AltStore > Updates.',
+  '已在 SideStore 添加更新源，请在 SideStore 的「更新」中安装':
+      'Update source added to SideStore. Install it from SideStore > Updates.',
+  '无法唤起 AltStore，请改用应用内下载或浏览器下载':
+      'Could not open AltStore. Use in-app or browser download instead.',
+  '无法唤起 SideStore，请改用应用内下载或浏览器下载':
+      'Could not open SideStore. Use in-app or browser download instead.',
+  '安装包下载失败：{0}': 'Installer download failed: {0}',
+  '已保存到「文件」App 的 Updates 目录，请分享给 AltStore / Sideloadly 安装':
+      'Saved to Files > Updates. Share it with AltStore / Sideloadly to install.',
+  'iOS 不允许应用静默覆盖安装，最后一步需在 AltStore / SideStore 或「文件」中确认。':
+      'iOS does not allow silent app replacement. Confirm installation in AltStore / SideStore or Files.',
   '正在选择可用镜像…': 'Finding an available mirror…',
   '镜像暂不可用，已改为打开 GitHub 发布页':
       'Mirrors are temporarily unavailable; opening GitHub release instead',

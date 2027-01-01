@@ -41,6 +41,7 @@ type nativeUpdate struct {
 	Version     string `json:"version,omitempty"`
 	URL         string `json:"url,omitempty"`
 	DownloadURL string `json:"downloadUrl,omitempty"`
+	Size        int64  `json:"size,omitempty"`
 }
 
 func nativeUpdateServers() []string {
@@ -176,6 +177,7 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 		Version:     latest.Version,
 		URL:         latest.URL,
 		DownloadURL: downloadURL,
+		Size:        latest.Size,
 	}, nil
 }
 

@@ -2,6 +2,12 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.0.37+149
+
+- iOS 侧载升级不再必须跳转外部浏览器：新增 AltStore / SideStore 更新源（workflow 自动发布 `altstore.json`），检测到已安装时可直接唤起添加源，之后由侧载工具自动发现新版本并签名安装。
+- 新增「应用内下载」升级：在 App 内直连镜像下载 IPA（带进度、可取消、复用已下载安装包），完成后通过系统分享面板交给 AltStore / SideStore / 「文件」，也可分享给 Sideloadly 安装；原有浏览器与 GitHub 发布页入口保留作回退。
+- 受 iOS 沙盒限制，应用无法静默覆盖安装另一个 App，安装最后一步仍需系统或侧载工具确认。
+
 ## 2.0.33+145
 
 - 已确认退后台崩溃是 Go 运行时触发 `fatal error` 后通过 `abort`（SIGABRT）终止，而非后台文件锁（`0xdead10cc`）。新版本在 iOS 上把 Go 的标准错误输出保存到 `logs/native-stderr.log`，崩溃后重新打开应用会在应用日志里摘录 `fatal error: …` 原因，诊断包 ZIP 的 `crash/` 目录也会附带完整的 `native-stderr.log`（含 goroutine 栈）。

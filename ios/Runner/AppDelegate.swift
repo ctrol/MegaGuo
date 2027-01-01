@@ -12,6 +12,7 @@ import MediaPlayer
   private let volumeView = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
   private var mediaControls: MediaControls?
   private var airPlay: AirPlayController?
+  private var ipaUpdater: IpaUpdater?
   private var deviceChannel: FlutterMethodChannel?
   private var memoryWarningObserver: NSObjectProtocol?
 
@@ -42,6 +43,9 @@ import MediaPlayer
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AirPlay") {
       airPlay = AirPlayController(messenger: registrar.messenger())
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "IpaUpdater") {
+      ipaUpdater = IpaUpdater(messenger: registrar.messenger())
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())
