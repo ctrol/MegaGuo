@@ -110,21 +110,33 @@ func (d *Downloader) finishProviderMedia(ctx context.Context, media ProviderMedi
 	}
 	parsed, _ := url.Parse(media.URL)
 	if media.MediaTransform != (MediaTransform{}) || strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8") {
-		if media.MediaTransform != (MediaTransform{}) && media.Credentials != nil {
-			ctx = providerMediaContext(ctx, media.Credentials)
+		// 站源已经自行取到播放列表时直接用其结果，避免同一地址再次请求
+		// （部分站点的 M3U8 地址带一次性签名，重复请求会 403）。
+		if media.Playlist != "" {
+			playlist := strings.TrimSpace(strings.TrimPrefix(media.Playlist, "\ufeff"))
+			if !strings.HasPrefix(playlist, "#EXTM3U") {
+				return ProviderMedia{}, fmt.Errorf("站点未返回有效 M3U8，可能需要登录或链接已失效")
+			}
+			if duration := M3u8Duration(media.Playlist); duration > 0 {
+				media.Duration = duration
+			}
+		} else {
+			if media.MediaTransform != (MediaTransform{}) && media.Credentials != nil {
+				ctx = providerMediaContext(ctx, media.Credentials)
+			}
+			playlist, finalURL, err := d.fetchMediaPlaylist(ctx, media.URL, media.Referer, media.MediaTransform.Playlist)
+			if err != nil {
+				return ProviderMedia{}, fmt.Errorf("获取播放列表失败: %w", err)
+			}
+			if !strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(playlist, "\ufeff")), "#EXTM3U") {
+				return ProviderMedia{}, fmt.Errorf("站点未返回有效 M3U8，可能需要登录或链接已失效")
+			}
+			if duration := M3u8Duration(playlist); duration > 0 {
+				media.Duration = duration
+			}
+			media.Playlist = playlist
+			media.URL = finalURL
 		}
-		playlist, finalURL, err := d.fetchMediaPlaylist(ctx, media.URL, media.Referer, media.MediaTransform.Playlist)
-		if err != nil {
-			return ProviderMedia{}, fmt.Errorf("获取播放列表失败: %w", err)
-		}
-		if !strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(playlist, "\ufeff")), "#EXTM3U") {
-			return ProviderMedia{}, fmt.Errorf("站点未返回有效 M3U8，可能需要登录或链接已失效")
-		}
-		if duration := M3u8Duration(playlist); duration > 0 {
-			media.Duration = duration
-		}
-		media.Playlist = playlist
-		media.URL = finalURL
 	}
 	return media, nil
 }

@@ -29,7 +29,8 @@ func (d *Downloader) doMediaRequest(request *http.Request) (*http.Response, erro
 
 func (d *Downloader) doMediaRequestWithClient(request *http.Request, client *http.Client) (*http.Response, error) {
 	mediaRequestHeaders(request, request.Header.Get("Referer"))
-	if credentials, _ := request.Context().Value(MediaCredentialsKey{}).(*MediaCredentials); credentials != nil {
+	credentials, _ := request.Context().Value(MediaCredentialsKey{}).(*MediaCredentials)
+	if credentials != nil {
 		if err := credentials.apply(request); err != nil {
 			return nil, err
 		}
@@ -52,6 +53,27 @@ func (d *Downloader) doMediaRequestWithClient(request *http.Request, client *htt
 				d.resetClientConnections(client)
 			}
 			return nil, err
+		}
+		// 带凭据的媒体请求若被 401/403 拒绝，用最小请求头（不带 Cookie/Origin、
+		// Referer 退回站点首页）重试一次；成功后后续分片沿用小请求头。
+		if credentials != nil &&
+			authorizer == nil &&
+			(request.Method == http.MethodGet || request.Method == http.MethodHead) &&
+			request.Body == nil &&
+			!credentials.fallback.Load() &&
+			(response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+			retry := request.Clone(request.Context())
+			retry.Header = request.Header.Clone()
+			credentials.applyFallback(retry)
+			if retryResponse, retryErr := client.Do(retry); retryErr == nil {
+				if retryResponse.StatusCode != http.StatusUnauthorized && retryResponse.StatusCode != http.StatusForbidden {
+					credentials.fallback.Store(true)
+					_ = response.Body.Close()
+					response = retryResponse
+				} else {
+					_ = retryResponse.Body.Close()
+				}
+			}
 		}
 		if authorizer != nil && attempt == 0 && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
 			body, readErr := io.ReadAll(io.LimitReader(response.Body, 64<<10))

@@ -520,6 +520,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _resumeOnForeground = false;
   bool _visible = true;
   int _autoplayNudgeGeneration = -1;
+  int _autoplayNudgeAttempts = 0;
   DateTime? _openedAt;
   Timer? _autoplayNudgeTimer;
   bool _docked = false;
@@ -727,15 +728,21 @@ class PlaybackSession extends ChangeNotifier {
 
   void _scheduleAutoplayNudge(int ticket) {
     _autoplayNudgeTimer?.cancel();
-    _autoplayNudgeTimer = Timer(
+    _autoplayNudgeAttempts = 0;
+    _autoplayNudgeTimer = Timer.periodic(
       const Duration(milliseconds: 900),
-      () => _nudgeAutoplay(ticket),
+      (_) => _nudgeAutoplay(ticket),
     );
   }
 
   // 个别在线源（HLS 首帧较慢）加载完成后 mpv 仍停在暂停态，这里在加载完成后
   // 短暂检查一次并自动恢复播放；用户主动暂停会清空播放意图，不会误触发。
   void _nudgeAutoplay(int ticket) {
+    void stop() {
+      _autoplayNudgeTimer?.cancel();
+      _autoplayNudgeTimer = null;
+    }
+
     if (_closed ||
         !_current(ticket) ||
         _loading ||
@@ -744,21 +751,31 @@ class PlaybackSession extends ChangeNotifier {
         !ready ||
         _openedIndex != _index ||
         _error != null) {
+      stop();
       return;
     }
     final state = player.state;
-    if (state.playing || state.buffering || state.completed) return;
-    if (_autoplayNudgeGeneration == ticket) return;
-    final openedAt = _openedAt;
-    if (openedAt == null ||
-        DateTime.now().difference(openedAt) > const Duration(seconds: 8)) {
+    if (state.playing || state.completed) {
+      stop();
       return;
     }
-    _autoplayNudgeGeneration = ticket;
-    _diary(
-      '[Play] 加载完成未起播，自动开始播放 episode=${episode.number}',
-      event: 'play.autoplay',
-    );
+    final openedAt = _openedAt;
+    if (openedAt == null ||
+        DateTime.now().difference(openedAt) > const Duration(seconds: 25) ||
+        _autoplayNudgeAttempts >= 25) {
+      stop();
+      return;
+    }
+    // 部分在线源加载完成后 mpv 会停在暂停/缓冲交界处，或缓冲结束后仍不
+    // 自动起播；在 25 秒内持续轻推 play()，真正开始播放或用户暂停即停止。
+    _autoplayNudgeAttempts++;
+    if (_autoplayNudgeGeneration != ticket) {
+      _autoplayNudgeGeneration = ticket;
+      _diary(
+        '[Play] 加载完成未起播，自动开始播放 episode=${episode.number}',
+        event: 'play.autoplay',
+      );
+    }
     unawaited(player.play());
   }
 
@@ -1685,6 +1702,7 @@ class PlaybackSession extends ChangeNotifier {
     _autoplayNudgeTimer?.cancel();
     _openedAt = null;
     _autoplayNudgeGeneration = -1;
+    _autoplayNudgeAttempts = 0;
     final handoff = switching && _exoQueue && recovery == null
         ? _preloader.beginHandoff(
             detail.drama,
