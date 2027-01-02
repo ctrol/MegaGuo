@@ -26,18 +26,18 @@ var btExtraTrackers = [][]string{
 	{
 		"udp://93.158.213.92:1337/announce",
 		"udp://91.216.110.53:451/announce",
-		"udp://34.66.57.33:80/announce",
-		"udp://5.255.124.190:6969/announce",
-		"udp://212.42.38.197:6969/announce",
-		"udp://74.119.149.136:6969/announce",
+		"udp://151.242.104.187:80/announce",
+		"udp://23.157.120.14:6969/announce",
+		"udp://209.141.59.16:6969/announce",
 		"udp://185.121.168.96:1337/announce",
-		"udp://185.243.218.213:80/announce",
+		"udp://34.66.57.33:80/announce",
+		"http://130.239.18.158:6969/announce",
 	},
 	{
 		"udp://tracker.opentrackr.org:1337/announce",
+		"udp://tracker.opentrackr.com:1337/announce",
 		"udp://open.stealth.si:80/announce",
 		"udp://tracker.torrent.eu.org:451/announce",
-		"udp://tracker.moeking.me:6969/announce",
 		"udp://tracker.btzoo.eu:80/announce",
 		"udp://explodie.org:6969/announce",
 		"udp://tracker.theoks.net:6969/announce",
@@ -47,36 +47,55 @@ var btExtraTrackers = [][]string{
 	},
 }
 
-// DHT 引导节点优先使用已解析的公网 IP，避免国内 DNS 污染让路由表始终为空。
+// DHT 引导节点优先使用可直连的公网 IP，避免国内 DNS 污染让路由表始终为空；
+// 运行时还会通过 DoH 解析域名补充最新地址（见 app_bt_dns.go）。
 var btBootstrapHostPorts = []string{
-	"199.59.148.96:6881",    // router.utorrent.com
-	"128.242.240.244:6881",  // router.bittorrent.com
+	"108.160.162.102:6881",  // router.utorrent.com
+	"52.72.53.129:6881",     // router.utorrent.com
+	"103.73.161.52:6881",    // router.bittorrent.com
 	"87.98.162.88:6881",     // dht.transmissionbt.com
 	"212.129.33.59:6881",    // dht.transmissionbt.com
-	"199.59.148.89:6881",    // dht.aelitis.com
-	"185.45.7.185:25401",    // dht.libtorrent.org
+	"185.45.7.185:25401",    // dht.aelitis.com
+	"54.156.25.148:6881",    // dht.aelitis.com
+	"173.231.12.107:25401",  // dht.libtorrent.org
+	"185.157.221.247:25401", // dht.libtorrent.org
+	"128.242.240.61:6881",   // dht.utorrent.com
 	"router.utorrent.com:6881",
 	"router.bittorrent.com:6881",
 	"dht.transmissionbt.com:6881",
 	"dht.aelitis.com:6881",
+	"dht.libtorrent.org:25401",
+	"dht.utorrent.com:6881",
 }
 
 func btDHTStartingNodes(network string) dht.StartingNodesGetter {
 	return func() ([]dht.Addr, error) {
 		var addrs []dht.Addr
-		for _, hostPort := range btBootstrapHostPorts {
-			if host, port, err := net.SplitHostPort(hostPort); err == nil && net.ParseIP(host) != nil {
-				if udpAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, port)); err == nil {
-					addrs = append(addrs, dht.NewAddr(udpAddr))
-				}
+		seen := map[string]bool{}
+		appendHostPort := func(hostPort string) {
+			host, port, err := net.SplitHostPort(hostPort)
+			if err != nil || host == "" || port == "" {
+				return
+			}
+			if seen[hostPort] {
+				return
+			}
+			seen[hostPort] = true
+			if udpAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(host, port)); err == nil {
+				addrs = append(addrs, dht.NewAddr(udpAddr))
 			}
 		}
-		resolved, err := dht.ResolveHostPorts(btBootstrapHostPorts)
-		if err == nil {
-			addrs = append(addrs, resolved...)
+		for _, hostPort := range btBootstrapHostPorts {
+			if host, _, err := net.SplitHostPort(hostPort); err == nil && net.ParseIP(host) != nil {
+				appendHostPort(hostPort)
+			}
 		}
-		if len(addrs) == 0 && err != nil {
-			return nil, err
+		// 域名引导节点通过 DoH 解析为 IP 直连，避免系统 DNS 污染与解析阻塞。
+		for _, hostPort := range btResolvedBootstrapHostPorts() {
+			appendHostPort(hostPort)
+		}
+		if len(addrs) == 0 {
+			return nil, errors.New("没有可用的 DHT 引导节点")
 		}
 		return addrs, nil
 	}
@@ -124,6 +143,8 @@ func newNativeBTEngineWithTrackers(dataDir string, proxyURL *url.URL, record fun
 	config.EstablishedConnsPerTorrent = 80
 	config.HalfOpenConnsPerTorrent = 40
 	config.DhtStartingNodes = btDHTStartingNodes
+	// HTTP/HTTPS tracker 走 DoH 解析的 IP 直连，保留 Host/SNI；代理模式会覆盖此拨号器。
+	config.TrackerDialContext = btTrackerDialContext
 	dialer, err := btProxyConfig(config, proxyURL)
 	if err != nil {
 		_ = storageImpl.Close()
@@ -156,6 +177,12 @@ func (e *nativeBTEngine) allTrackerTiers() [][]string {
 	return tiers
 }
 
+// resolvedTrackerTiers 把 UDP tracker 域名替换为 DoH 解析出的 IP，绕开国内 DNS 污染；
+// HTTP/HTTPS tracker 保持域名（保留 TLS SNI 与 Host），由 TrackerDialContext 走 DoH 地址拨号。
+func (e *nativeBTEngine) resolvedTrackerTiers() [][]string {
+	return btResolveTrackerTiers(e.allTrackerTiers())
+}
+
 // SetExtraTrackers 热更新用户自定义 tracker，并补充给已存在的种子任务。
 func (e *nativeBTEngine) SetExtraTrackers(tiers [][]string) {
 	e.mu.Lock()
@@ -166,8 +193,9 @@ func (e *nativeBTEngine) SetExtraTrackers(tiers [][]string) {
 		handles = append(handles, handle)
 	}
 	e.mu.Unlock()
+	resolved := btResolveTrackerTiers(all)
 	for _, handle := range handles {
-		handle.AddTrackers(all)
+		handle.AddTrackers(resolved)
 	}
 }
 
@@ -216,7 +244,7 @@ func (e *nativeBTEngine) resolveOnce(ctx context.Context, source btSource, allow
 				e.mu.Unlock()
 				return nil, "", fmt.Errorf("添加种子失败：%w", err)
 			}
-			handle.AddTrackers(e.allTrackerTiers())
+			handle.AddTrackers(e.resolvedTrackerTiers())
 			e.torrents[hash] = handle
 		}
 	} else {
@@ -238,7 +266,7 @@ func (e *nativeBTEngine) resolveOnce(ctx context.Context, source btSource, allow
 				e.mu.Unlock()
 				return nil, "", fmt.Errorf("添加磁力任务失败：%w", err)
 			}
-			handle.AddTrackers(e.allTrackerTiers())
+			handle.AddTrackers(e.resolvedTrackerTiers())
 			e.torrents[hash] = handle
 		}
 	}

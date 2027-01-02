@@ -517,7 +517,11 @@ class PlaybackSession extends ChangeNotifier {
   bool _closed = false;
   bool _acceptErrors = false;
   bool _foreground = true;
+  bool _resumeOnForeground = false;
   bool _visible = true;
+  int _autoplayNudgeGeneration = -1;
+  DateTime? _openedAt;
+  Timer? _autoplayNudgeTimer;
   bool _docked = false;
   bool _playIntent = true;
   bool _pendingError = false;
@@ -718,6 +722,44 @@ class PlaybackSession extends ChangeNotifier {
       }
       _notify();
     }
+    if (!buffering) _nudgeAutoplay(_generation);
+  }
+
+  void _scheduleAutoplayNudge(int ticket) {
+    _autoplayNudgeTimer?.cancel();
+    _autoplayNudgeTimer = Timer(
+      const Duration(milliseconds: 900),
+      () => _nudgeAutoplay(ticket),
+    );
+  }
+
+  // 个别在线源（HLS 首帧较慢）加载完成后 mpv 仍停在暂停态，这里在加载完成后
+  // 短暂检查一次并自动恢复播放；用户主动暂停会清空播放意图，不会误触发。
+  void _nudgeAutoplay(int ticket) {
+    if (_closed ||
+        !_current(ticket) ||
+        _loading ||
+        !_playIntent ||
+        !_foreground ||
+        !ready ||
+        _openedIndex != _index ||
+        _error != null) {
+      return;
+    }
+    final state = player.state;
+    if (state.playing || state.buffering || state.completed) return;
+    if (_autoplayNudgeGeneration == ticket) return;
+    final openedAt = _openedAt;
+    if (openedAt == null ||
+        DateTime.now().difference(openedAt) > const Duration(seconds: 8)) {
+      return;
+    }
+    _autoplayNudgeGeneration = ticket;
+    _diary(
+      '[Play] 加载完成未起播，自动开始播放 episode=${episode.number}',
+      event: 'play.autoplay',
+    );
+    unawaited(player.play());
   }
 
   bool get _shouldMonitorHealth =>
@@ -807,6 +849,7 @@ class PlaybackSession extends ChangeNotifier {
       _dropStandby();
       _dropQueuedNext();
       _playIntent = false;
+      _resumeOnForeground = false;
       endBoost();
       unawaited(player.pause());
       _notify();
@@ -1287,6 +1330,8 @@ class PlaybackSession extends ChangeNotifier {
 
   void _stop() {
     _playIntent = false;
+    _resumeOnForeground = false;
+    _autoplayNudgeTimer?.cancel();
     _syncHealthTimer();
     endBoost();
     unawaited(player.pause());
@@ -1637,6 +1682,9 @@ class PlaybackSession extends ChangeNotifier {
     }
     _dropStandby();
     _dropQueuedNext();
+    _autoplayNudgeTimer?.cancel();
+    _openedAt = null;
+    _autoplayNudgeGeneration = -1;
     final handoff = switching && _exoQueue && recovery == null
         ? _preloader.beginHandoff(
             detail.drama,
@@ -1791,6 +1839,7 @@ class PlaybackSession extends ChangeNotifier {
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
+        _openedAt = DateTime.now();
         _switchClock = _visible && _playIntent ? clock : null;
         _applyIntroNotice(skipIntro ? introSeconds : 0);
         final keepPlaying = _foreground && _playIntent;
@@ -1798,6 +1847,7 @@ class PlaybackSession extends ChangeNotifier {
           await (keepPlaying ? player.play() : player.pause());
           if (!_current(ticket)) return;
         }
+        if (keepPlaying) _scheduleAutoplayNudge(ticket);
         _notify();
         danmaku.setPlan(plan);
         _syncDanmaku();
@@ -1890,7 +1940,13 @@ class PlaybackSession extends ChangeNotifier {
       await _setRate(_rate);
       await stopping;
       await _selectAudio(next, true);
-      if (_current(ticket) && _foreground && _playIntent) await next.play();
+      if (_current(ticket) && _foreground && _playIntent) {
+        _openedAt = DateTime.now();
+        await next.play();
+        if (_current(ticket) && _autoplayNudgeGeneration != ticket) {
+          _scheduleAutoplayNudge(ticket);
+        }
+      }
     } catch (error, stack) {
       if (_current(ticket)) {
         _logOpenFailure('swap', error, stack, plan);
@@ -2325,6 +2381,7 @@ class PlaybackSession extends ChangeNotifier {
     if (!_usable) return;
     final wasEngaged = _engaged;
     _engaged = true;
+    _resumeOnForeground = false;
     if (index != _index ||
         (position - _requestedStart).abs() > .5 ||
         _error != null) {
@@ -2334,6 +2391,8 @@ class PlaybackSession extends ChangeNotifier {
     _playIntent = true;
     if (!wasEngaged) unawaited(_limitCache(player, false));
     if (ready) {
+      _openedAt = DateTime.now();
+      _scheduleAutoplayNudge(_generation);
       unawaited(player.play());
       if (!wasEngaged && _appliedIntroSeconds > 0) {
         _emitSkipNotice(tr('已跳过片头'));
@@ -2370,6 +2429,8 @@ class PlaybackSession extends ChangeNotifier {
 
   void _setPlaying(bool playing, {bool toggle = false}) {
     if (!_usable) return;
+    _resumeOnForeground = false;
+    if (!playing) _autoplayNudgeTimer?.cancel();
     if (!ready) {
       if (!toggle && _loading && _error == null && _playIntent != playing) {
         _playIntent = playing;
@@ -2849,8 +2910,13 @@ class PlaybackSession extends ChangeNotifier {
     _health.reset();
     _sync();
     if (!foreground) {
+      // 仅在加载阶段被切到后台时才在回到前台后继续自动起播；
+      // 已经起播的剧集保持原有行为（回前台不自动恢复，需用户点击播放）。
+      _resumeOnForeground =
+          _playIntent && _loading && _usable && !store.locked && _error == null;
       endBoost();
       _playIntent = false;
+      _autoplayNudgeTimer?.cancel();
       _pausedSince = DateTime.now();
       _cancelResumeWatchdog();
       _cancelStandbyIdle();
@@ -2863,6 +2929,18 @@ class PlaybackSession extends ChangeNotifier {
     } else {
       _syncHealthTimer();
       _holdNetworkSpeed();
+      if (_resumeOnForeground) {
+        _resumeOnForeground = false;
+        if (_usable && !store.locked && _error == null) {
+          _diary('[Play] 回到前台恢复播放');
+          if (ready) {
+            _setPlaying(true);
+          } else {
+            _playIntent = true;
+            _notify();
+          }
+        }
+      }
       if (_pendingError) _queueRecovery('foreground_pending_error');
     }
   }
@@ -2994,6 +3072,8 @@ class PlaybackSession extends ChangeNotifier {
     _volumeTimer?.cancel();
     _sleepTimer?.cancel();
     _resumeTimer?.cancel();
+    _autoplayNudgeTimer?.cancel();
+    _autoplayNudgeTimer = null;
     if (_volumeTimer != null) _saveVolume();
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
