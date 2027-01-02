@@ -326,6 +326,35 @@ func castMetadata(title, address, contentType string) string {
 		castEscape(address) + `</res></item></DIDL-Lite>`
 }
 
+// castMediaIsHLS 判断该媒体是否为 HLS 播放列表。绝大多数 DLNA 投屏电视
+// 只支持渐进式 MP4，收到 m3u8 会接受指令但无法解码，表现为占位图配走动的进度条。
+func castMediaIsHLS(media ProviderMedia) bool {
+	if media.Playlist != "" || media.MediaTransform != (MediaTransform{}) {
+		return true
+	}
+	parsed, err := url.Parse(media.URL)
+	return err == nil && strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8")
+}
+
+// castPreferredMedia 从候选里挑选适合投屏的地址：优先渐进式 MP4 直链，
+// 只有候选全是 HLS 时才回退到第一个 HTTP 地址（部分电视支持 HLS）。
+func castPreferredMedia(options []ProviderMedia) *ProviderMedia {
+	var media *ProviderMedia
+	for index := range options {
+		if !IsProviderHTTPMediaURL(options[index].URL) {
+			continue
+		}
+		if media == nil {
+			media = &options[index]
+		}
+		if !castMediaIsHLS(options[index]) {
+			media = &options[index]
+			break
+		}
+	}
+	return media
+}
+
 func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (any, error) {
 	engine.cast.mu.Lock()
 	device, known := engine.cast.devices[input.Device]
@@ -342,13 +371,8 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	if err != nil {
 		return nil, err
 	}
-	var media *ProviderMedia
-	for _, option := range nativePlaybackChoices(resolved, input.Quality).media {
-		if IsProviderHTTPMediaURL(option.URL) {
-			media = &option
-			break
-		}
-	}
+	options := nativePlaybackChoices(resolved, input.Quality).media
+	media := castPreferredMedia(options)
 	if media == nil {
 		return nil, errors.New("站源未返回有效的播放地址")
 	}

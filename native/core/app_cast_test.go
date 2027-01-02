@@ -108,6 +108,49 @@ func TestCastMetadataEscapesAddress(t *testing.T) {
 	}
 }
 
+func TestCastMediaIsHLS(t *testing.T) {
+	if !castMediaIsHLS(ProviderMedia{URL: "https://m.example/video.m3u8"}) {
+		t.Fatal("m3u8 后缀应识别为 HLS")
+	}
+	if !castMediaIsHLS(ProviderMedia{URL: "https://m.example/video.M3U8?token=1"}) {
+		t.Fatal("大写 M3U8 应识别为 HLS")
+	}
+	if !castMediaIsHLS(ProviderMedia{URL: "https://m.example/play", Playlist: "#EXTM3U"}) {
+		t.Fatal("自带播放列表应识别为 HLS")
+	}
+	if !castMediaIsHLS(ProviderMedia{URL: "https://m.example/play", MediaTransform: MediaTransform{Playlist: "x"}}) {
+		t.Fatal("需要播放列表变换的站源应识别为 HLS")
+	}
+	if castMediaIsHLS(ProviderMedia{URL: "https://m.example/video.mp4"}) {
+		t.Fatal("MP4 直链不应识别为 HLS")
+	}
+	if castMediaIsHLS(ProviderMedia{URL: "https://m.example/watch/123"}) {
+		t.Fatal("无后缀地址不应识别为 HLS")
+	}
+}
+
+func TestCastPreferredMediaFavorsProgressiveMP4(t *testing.T) {
+	hlsHigh := ProviderMedia{URL: "https://m.example/1080.m3u8", Quality: 1080}
+	mp4Low := ProviderMedia{URL: "https://m.example/720.mp4", Quality: 720}
+	bt := ProviderMedia{Magnet: "magnet:?xt=bn&dn=x", Quality: 1080}
+	media := castPreferredMedia([]ProviderMedia{hlsHigh, bt})
+	if media == nil || media.URL != hlsHigh.URL {
+		t.Fatalf("只有 HLS 时应回退到 HLS，得到 %v", media)
+	}
+	media = castPreferredMedia([]ProviderMedia{hlsHigh, bt, mp4Low})
+	if media == nil || media.URL != mp4Low.URL {
+		t.Fatalf("有 MP4 时应优先 MP4 而非更高清的 HLS，得到 %v", media)
+	}
+	media = castPreferredMedia([]ProviderMedia{bt})
+	if media != nil {
+		t.Fatalf("没有 HTTP 地址时应返回空，得到 %v", media)
+	}
+	media = castPreferredMedia([]ProviderMedia{mp4Low, hlsHigh})
+	if media == nil || media.URL != mp4Low.URL {
+		t.Fatalf("MP4 应直接命中，得到 %v", media)
+	}
+}
+
 func TestCastStreamServesLanAddresses(t *testing.T) {
 	stream, err := newNativeStreamServer(&Downloader{})
 	if err != nil {
