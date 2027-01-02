@@ -1015,6 +1015,19 @@ class SettingsSection extends StatelessWidget {
                   )
                 : null,
           ),
+          SettingsTile(
+            title: tr('自定义公共 Tracker'),
+            subtitle: !admin
+                ? adminOnly
+                : tr('补充磁力节点，每行一个；留空则只用内置节点'),
+            value: settings == null || settings.btTrackers.trim().isEmpty
+                ? tr('未设置')
+                : tr('{0} 条', [_userTrackerCount(settings.btTrackers)]),
+            enabled: editable,
+            onTap: settings == null
+                ? null
+                : () => _editTrackers(context, settings),
+          ),
         ],
       ),
       if (settings != null) ..._sourceProxies(context, settings, editable),
@@ -1110,6 +1123,29 @@ class SettingsSection extends StatelessWidget {
       context,
       settings.copyWith(proxyMode: 'manual', proxyUrl: address),
     );
+  }
+
+  static int _userTrackerCount(String raw) => raw
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty && !line.startsWith('#'))
+      .length;
+
+  Future<void> _editTrackers(
+    BuildContext context,
+    ResourceSettings settings,
+  ) async {
+    final text = AppScope.formFactorOf(context) == FormFactor.window
+        ? await showDesktopDialog<String>(
+            context,
+            builder: (_) => _TrackersDialog(initial: settings.btTrackers),
+          )
+        : await showDialog<String>(
+            context: context,
+            builder: (_) => _TrackersDialog(initial: settings.btTrackers),
+          );
+    if (text == null || !context.mounted) return;
+    await _saveResource(context, settings.copyWith(btTrackers: text));
   }
 
   List<Widget> _about(BuildContext context) {
@@ -1435,6 +1471,107 @@ class _ProxyDialogState extends State<_ProxyDialog> {
             hintText: 'http://127.0.0.1:7890',
             helperText: tr('支持 HTTP、HTTPS、SOCKS5'),
           ),
+        ),
+      ),
+      actions: [
+        FocusRing(
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
+        ),
+        FocusRing(
+          child: FilledButton(onPressed: _submit, child: Text(tr('保存'))),
+        ),
+      ],
+    );
+  }
+}
+
+class _TrackersDialog extends StatefulWidget {
+  const _TrackersDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_TrackersDialog> createState() => _TrackersDialogState();
+}
+
+class _TrackersDialogState extends State<_TrackersDialog> {
+  late final _text = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _submit() => Navigator.pop(context, _text.text);
+
+  Widget _field(Color hintColor, InputBorder border, Color focusColor) =>
+      TextField(
+        controller: _text,
+        autofocus: true,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        minLines: 6,
+        maxLines: 10,
+        style: const TextStyle(fontSize: 13.5),
+        decoration: InputDecoration(
+          hintText: 'udp://tracker.opentrackr.org:1337/announce',
+          hintStyle: TextStyle(fontSize: 13, color: hintColor),
+          helperText: tr(
+            '支持 udp://、http://、https://、ws://、wss://，每行一个，最多 50 条',
+          ),
+          isDense: true,
+          filled: true,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 11,
+          ),
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+            borderSide: BorderSide(color: focusColor),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (AppScope.formFactorOf(context) == FormFactor.window) {
+      final colors = Theme.of(context).colorScheme;
+      final border = SmoothInputBorder(
+        borderSide: BorderSide(color: desktopSettingsBorderColor(colors)),
+      );
+      return DesktopSettingsDialogFrame(
+        title: tr('自定义公共 Tracker'),
+        maxWidth: 520,
+        content: _field(
+          colors.onSurfaceVariant,
+          border,
+          colors.primary.withValues(alpha: .7),
+        ),
+        actions: [
+          DesktopDialogButton(
+            label: tr('取消'),
+            onPressed: () => Navigator.pop(context),
+          ),
+          DesktopDialogButton(
+            label: tr('保存'),
+            tone: DesktopDialogButtonTone.primary,
+            onPressed: _submit,
+          ),
+        ],
+      );
+    }
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(tr('自定义公共 Tracker')),
+      content: SizedBox(
+        width: 420,
+        child: _field(
+          colors.onSurfaceVariant,
+          const OutlineInputBorder(),
+          colors.primary,
         ),
       ),
       actions: [

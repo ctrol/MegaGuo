@@ -59,6 +59,7 @@ type btEngine interface {
 	Resolve(ctx context.Context, source btSource) (btTorrent, error)
 	Status(hash string) (map[string]any, bool)
 	Cancel(hash string) bool
+	SetExtraTrackers(tiers [][]string)
 	Close() error
 }
 
@@ -86,7 +87,12 @@ func (d *Downloader) btClient() (btEngine, error) {
 	if d.cfg.cacheDir == "" {
 		return nil, errBTUnsupported
 	}
-	client, err := newNativeBTEngine(d.cfg.cacheDir, d.proxyRouter.btProxy(), d.recordDiagnostic)
+	client, err := newNativeBTEngineWithTrackers(
+		d.cfg.cacheDir,
+		d.proxyRouter.btProxy(),
+		d.recordDiagnostic,
+		btUserTrackerTiers(d.btUserTrackers),
+	)
 	if err != nil {
 		return nil, err
 	}

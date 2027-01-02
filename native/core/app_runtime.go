@@ -43,6 +43,7 @@ type Downloader struct {
 	disableHLSAdFilter atomic.Bool
 	incognito          atomic.Value
 	bt                 btEngine
+	btUserTrackers     string
 	btMu               sync.Mutex
 	browserOnce        sync.Once
 	browser            *browserChannel

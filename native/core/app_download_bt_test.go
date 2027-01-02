@@ -39,6 +39,7 @@ type fakeBTEngine struct {
 func (e *fakeBTEngine) Resolve(context.Context, btSource) (btTorrent, error) { return e.torrent, nil }
 func (e *fakeBTEngine) Status(string) (map[string]any, bool)                 { return nil, false }
 func (e *fakeBTEngine) Cancel(string) bool                                   { return false }
+func (e *fakeBTEngine) SetExtraTrackers([][]string)                          {}
 func (e *fakeBTEngine) Close() error                                         { return nil }
 
 func TestSafeBTDownloadName(t *testing.T) {

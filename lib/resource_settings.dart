@@ -17,10 +17,11 @@ class ResourceSettings {
     this.playbackCacheMiB = defaultPlaybackCacheMiB,
     this.warning = '',
     this.systemProxyStatus = '',
+    this.btTrackers = '',
     this.sourceProxies = const {},
   });
   static const defaultPlaybackCacheMiB = 512;
-  final String proxyMode, proxyUrl, warning, systemProxyStatus;
+  final String proxyMode, proxyUrl, warning, systemProxyStatus, btTrackers;
   final int catalogConcurrency, downloadConcurrency, playbackCacheMiB;
   final bool downloadBySource, filterHlsAds;
   final Map<String, SourceProxy> sourceProxies;
@@ -37,6 +38,7 @@ class ResourceSettings {
             data['playbackCacheMiB'] as int? ?? defaultPlaybackCacheMiB,
         warning: data['warning'] as String? ?? '',
         systemProxyStatus: data['systemProxyStatus'] as String? ?? '',
+        btTrackers: data['btTrackers'] as String? ?? '',
         sourceProxies: {
           for (final MapEntry(:key, :value)
               in (data['sourceProxies'] as Map? ?? const {}).entries)
@@ -56,6 +58,7 @@ class ResourceSettings {
     bool? downloadBySource,
     bool? filterHlsAds,
     int? playbackCacheMiB,
+    String? btTrackers,
     Map<String, SourceProxy>? sourceProxies,
   }) => ResourceSettings(
     proxyMode: proxyMode ?? this.proxyMode,
@@ -67,6 +70,7 @@ class ResourceSettings {
     playbackCacheMiB: playbackCacheMiB ?? this.playbackCacheMiB,
     warning: warning,
     systemProxyStatus: systemProxyStatus,
+    btTrackers: btTrackers ?? this.btTrackers,
     sourceProxies: sourceProxies ?? this.sourceProxies,
   );
 
@@ -87,6 +91,7 @@ class ResourceSettings {
     'downloadBySource': downloadBySource,
     'filterHlsAds': filterHlsAds,
     'playbackCacheMiB': playbackCacheMiB,
+    'btTrackers': btTrackers,
     'sourceProxies': {
       for (final MapEntry(:key, :value) in sourceProxies.entries)
         key: {'mode': value.mode, if (value.mode == 'manual') 'url': value.url},

@@ -25,6 +25,7 @@ type nativeResourceSettings struct {
 	PlaybackCacheMiB    int    `json:"playbackCacheMiB"`
 	Warning             string `json:"warning,omitempty"`
 	SystemProxyStatus   string `json:"systemProxyStatus,omitempty"`
+	BtTrackers          string `json:"btTrackers,omitempty"`
 
 	SourceProxies map[string]nativeSourceProxy `json:"sourceProxies,omitempty"`
 }
@@ -55,6 +56,9 @@ func (settings nativeResourceSettings) validate() error {
 		return errors.New("视频缓存上限无效")
 	}
 	if err := validateProxy(settings.ProxyMode, settings.ProxyURL); err != nil {
+		return err
+	}
+	if err := validateBTTrackers(settings.BtTrackers); err != nil {
 		return err
 	}
 	if len(settings.SourceProxies) > 200 {
@@ -213,9 +217,18 @@ func (engine *nativeEngine) applyResourceSettings(settings nativeResourceSetting
 	if engine.videoCache != nil {
 		engine.videoCache.setLimit(int64(settings.PlaybackCacheMiB) << 20)
 	}
+	if previous.BtTrackers != settings.BtTrackers && engine.downloader != nil {
+		engine.downloader.btMu.Lock()
+		engine.downloader.btUserTrackers = settings.BtTrackers
+		engine.downloader.btMu.Unlock()
+		if bt := engine.downloader.loadedBT(); bt != nil {
+			bt.SetExtraTrackers(btUserTrackerTiers(settings.BtTrackers))
+		}
+	}
 	if previous.ProxyMode == settings.ProxyMode && previous.ProxyURL == settings.ProxyURL &&
 		previous.CatalogConcurrency == settings.CatalogConcurrency && previous.DownloadConcurrency == settings.DownloadConcurrency &&
 		previous.DownloadBySource == settings.DownloadBySource && previous.FilterHLSAds == settings.FilterHLSAds &&
+		previous.BtTrackers == settings.BtTrackers &&
 		maps.Equal(previous.SourceProxies, settings.SourceProxies) {
 		return
 	}
@@ -249,6 +262,7 @@ func (engine *nativeEngine) applyResourceSettings(settings nativeResourceSetting
 
 func (engine *nativeEngine) saveResourceSettings(settings nativeResourceSettings) (nativeResourceSettings, error) {
 	settings.ProxyURL = strings.TrimSpace(settings.ProxyURL)
+	settings.BtTrackers = normalizeBTTrackers(settings.BtTrackers)
 	for group, proxy := range settings.SourceProxies {
 		proxy.URL = strings.TrimSpace(proxy.URL)
 		settings.SourceProxies[group] = proxy

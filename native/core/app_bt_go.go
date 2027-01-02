@@ -90,6 +90,7 @@ type nativeBTEngine struct {
 	torrents     map[string]*torrent.Torrent
 	proxyURL     *url.URL
 	proxyEnabled bool
+	userTrackers [][]string
 	record       func(diagnosticEvent)
 }
 
@@ -99,6 +100,10 @@ type nativeBTTorrent struct {
 }
 
 func newNativeBTEngine(dataDir string, proxyURL *url.URL, record func(diagnosticEvent)) (btEngine, error) {
+	return newNativeBTEngineWithTrackers(dataDir, proxyURL, record, nil)
+}
+
+func newNativeBTEngineWithTrackers(dataDir string, proxyURL *url.URL, record func(diagnosticEvent), userTrackers [][]string) (btEngine, error) {
 	config := torrent.NewDefaultClientConfig()
 	config.DataDir = filepath.Join(dataDir, "bt")
 	// 不使用默认的 .torrent.db（SQLite/bolt）保存分片完成记录：iOS 在
@@ -139,8 +144,31 @@ func newNativeBTEngine(dataDir string, proxyURL *url.URL, record func(diagnostic
 		torrents:     map[string]*torrent.Torrent{},
 		proxyURL:     proxyURL,
 		proxyEnabled: proxyURL != nil,
+		userTrackers: userTrackers,
 		record:       record,
 	}, nil
+}
+
+func (e *nativeBTEngine) allTrackerTiers() [][]string {
+	tiers := make([][]string, 0, len(btExtraTrackers)+len(e.userTrackers))
+	tiers = append(tiers, btExtraTrackers...)
+	tiers = append(tiers, e.userTrackers...)
+	return tiers
+}
+
+// SetExtraTrackers 热更新用户自定义 tracker，并补充给已存在的种子任务。
+func (e *nativeBTEngine) SetExtraTrackers(tiers [][]string) {
+	e.mu.Lock()
+	e.userTrackers = tiers
+	all := e.allTrackerTiers()
+	handles := make([]*torrent.Torrent, 0, len(e.torrents))
+	for _, handle := range e.torrents {
+		handles = append(handles, handle)
+	}
+	e.mu.Unlock()
+	for _, handle := range handles {
+		handle.AddTrackers(all)
+	}
 }
 
 func (e *nativeBTEngine) Resolve(ctx context.Context, source btSource) (btTorrent, error) {
@@ -188,7 +216,7 @@ func (e *nativeBTEngine) resolveOnce(ctx context.Context, source btSource, allow
 				e.mu.Unlock()
 				return nil, "", fmt.Errorf("添加种子失败：%w", err)
 			}
-			handle.AddTrackers(btExtraTrackers)
+			handle.AddTrackers(e.allTrackerTiers())
 			e.torrents[hash] = handle
 		}
 	} else {
@@ -210,7 +238,7 @@ func (e *nativeBTEngine) resolveOnce(ctx context.Context, source btSource, allow
 				e.mu.Unlock()
 				return nil, "", fmt.Errorf("添加磁力任务失败：%w", err)
 			}
-			handle.AddTrackers(btExtraTrackers)
+			handle.AddTrackers(e.allTrackerTiers())
 			e.torrents[hash] = handle
 		}
 	}
@@ -312,7 +340,7 @@ func (e *nativeBTEngine) logResolve(event, level, hash string, started time.Time
 func (e *nativeBTEngine) rebuildClient() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	fresh, err := newNativeBTEngine(e.dataDir, e.proxyURL, e.record)
+	fresh, err := newNativeBTEngineWithTrackers(e.dataDir, e.proxyURL, e.record, e.userTrackers)
 	if err != nil {
 		return err
 	}
