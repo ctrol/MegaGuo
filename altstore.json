@@ -21,10 +21,10 @@
       "tintColor": "#FF664F",
       "category": "entertainment",
       "beta": false,
-      "version": "2.0.39",
-      "versionDate": "2027-01-02T00:42:48Z",
-      "downloadURL": "https://github.com/ctrol/MegaGuo/releases/download/ios-v2.0.39-151/megaguo-2.0.39%2B151-ios-unsigned.ipa",
-      "size": 61356156,
+      "version": "2.0.40",
+      "versionDate": "2027-01-02T02:12:37Z",
+      "downloadURL": "https://github.com/ctrol/MegaGuo/releases/download/ios-v2.0.40-152/megaguo-2.0.40%2B152-ios-unsigned.ipa",
+      "size": 61362265,
       "screenshots": [],
       "appPermissions": {
         "entitlements": [],
@@ -32,17 +32,17 @@
       },
       "versions": [
         {
-          "version": "2.0.39",
-          "buildVersion": "151",
-          "date": "2027-01-02T00:42:48Z",
-          "downloadURL": "https://github.com/ctrol/MegaGuo/releases/download/ios-v2.0.39-151/megaguo-2.0.39%2B151-ios-unsigned.ipa",
-          "size": 61356156,
-          "sha256": "cef9640c4d2bf88ab6a05f8d865089ed39846705751decb1960c7dd90f11fd72",
+          "version": "2.0.40",
+          "buildVersion": "152",
+          "date": "2027-01-02T02:12:37Z",
+          "downloadURL": "https://github.com/ctrol/MegaGuo/releases/download/ios-v2.0.40-152/megaguo-2.0.40%2B152-ios-unsigned.ipa",
+          "size": 61362265,
+          "sha256": "6c9b20c64b2a8ff05a7d21a4620e9d3242eca6ff9e3b9f0faf60ef425c9812dd",
           "minOSVersion": "15.5",
-          "localizedDescription": "iOS 侧载包 2.0.39+151"
+          "localizedDescription": "iOS 侧载包 2.0.40+152"
         }
       ],
-      "versionDescription": "iOS 侧载包 2.0.39+151"
+      "versionDescription": "iOS 侧载包 2.0.40+152"
     }
   ],
   "news": []
