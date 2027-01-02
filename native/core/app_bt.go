@@ -16,8 +16,9 @@ const (
 	btMagnetPrefix    = "magnet:?xt=urn:btih:"
 	btTorrentMaxBytes = 16 << 20
 	btStreamChunk     = 256 << 10
-	// 预读 32MB 会要求先下完 32MB 的 piece 才顺畅起播；8MB 更容易秒开且对码率波动仍有余量
-	btDefaultReadahead = 8 << 20
+	// 预读 32MB 会要求先下完 32MB 的 piece 才顺畅起播；配合响应式读取 16MB
+	// 既能秒开，又给 piece 调度器足够跑道并行连接多个 peer 吸收速度波动。
+	btDefaultReadahead = 16 << 20
 )
 
 var (

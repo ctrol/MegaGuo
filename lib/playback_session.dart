@@ -2238,6 +2238,13 @@ class PlaybackSession extends ChangeNotifier {
       'demuxer-max-bytes',
       '${(limited ? 4 : 32) * 1024 * 1024}',
     );
+    // mpv 默认只预读 1 秒，容量上限再大也不会提前缓冲；磁力/BT 源的下载
+    // 速度稍有波动就会「播一会缓冲一会」。放开预读窗口让 demuxer 缓冲尽量
+    // 填满（实际缓冲仍受 demuxer-max-bytes 约束），待机预载仍保持小窗口。
+    await platform.setProperty(
+      'demuxer-readahead-secs',
+      limited ? '2' : '30',
+    );
   }
 
   Future<void> _sampleResources() async {
