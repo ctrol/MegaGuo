@@ -37,7 +37,6 @@ var (
 		"https://testingcf.jsdelivr.net/gh/ctrol/ModuleBase@main/GuoApp/index.json",
 		"https://gh-proxy.org/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
 		"https://gh-proxy.com/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
-		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
 		"https://ghfast.top/https://raw.githubusercontent.com/ctrol/ModuleBase/main/GuoApp/index.json",
 	}
 	moduleFileAddresses = []string{
@@ -47,13 +46,13 @@ var (
 		"https://testingcf.jsdelivr.net/gh/%s@%s/%s",
 		"https://gh-proxy.org/https://raw.githubusercontent.com/%s/%s/%s",
 		"https://gh-proxy.com/https://raw.githubusercontent.com/%s/%s/%s",
-		"https://edgeone.gh-proxy.org/https://raw.githubusercontent.com/%s/%s/%s",
 		"https://ghfast.top/https://raw.githubusercontent.com/%s/%s/%s",
 	}
 	moduleIndexRepo = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 	moduleIndexTag  = regexp.MustCompile(`^(v\d+\.\d+\.\d+|main)$`)
 	moduleIndexPath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	moduleIndexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	moduleIndexRef  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
 type moduleIndexEntry struct {
@@ -66,6 +65,7 @@ type moduleIndexEntry struct {
 	Repo        string            `json:"repo"`
 	Tag         string            `json:"tag"`
 	Path        string            `json:"path,omitempty"`
+	Ref         string            `json:"ref,omitempty"`
 	SHA256      map[string]string `json:"sha256"`
 	Bundled     bool              `json:"bundled,omitempty"`
 }
@@ -73,6 +73,7 @@ type moduleIndexEntry struct {
 func (entry moduleIndexEntry) usable() bool {
 	return entry.API >= moduleMinAPIVersion && entry.API <= moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) &&
+		(entry.Ref == "" || moduleIndexRef.MatchString(entry.Ref)) &&
 		(entry.Path == "" || moduleIndexPath.MatchString(entry.Path) && !strings.Contains(entry.Path, "..")) &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
 }
@@ -335,15 +336,55 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 	return nil, fmt.Errorf("模块索引里没有 %s", id)
 }
 
+// indexedFileRef 返回固定模块文件地址的引用：优先提交 SHA（内容不可变，CDN
+// 分支缓存过期也不会导致校验失败），否则回退索引里的 tag。
+func indexedFileRef(entry moduleIndexEntry) string {
+	if entry.Ref != "" && moduleIndexRef.MatchString(entry.Ref) {
+		return entry.Ref
+	}
+	return entry.Tag
+}
+
 func (engine *nativeEngine) fetchIndexedFile(ctx context.Context, entry moduleIndexEntry, mirror int, name string, limit int) ([]byte, error) {
+	data, err := engine.tryFetchIndexedFile(ctx, entry, mirror, name, limit)
+	if err == nil {
+		return data, nil
+	}
+	// 多半是设备拿到的索引缓存落后于 CDN 文件缓存（或相反）。强制重取一次
+	// 最新索引，按新索引再轮询全部镜像重试一轮。
+	if fresh, freshMirror, freshErr := engine.moduleIndex(ctx); freshErr == nil {
+		for _, candidate := range fresh {
+			if candidate.ID != entry.ID {
+				continue
+			}
+			engine.rememberModuleIndex(fresh, freshMirror)
+			retryData, retryErr := engine.tryFetchIndexedFile(ctx, candidate, freshMirror, name, limit)
+			if retryErr == nil {
+				return retryData, nil
+			}
+			return nil, staleCacheError(retryErr, entry, name)
+		}
+	}
+	return nil, staleCacheError(err, entry, name)
+}
+
+func staleCacheError(err error, entry moduleIndexEntry, name string) error {
+	if strings.Contains(err.Error(), "文件校验不符") {
+		return fmt.Errorf("下载 %s 的 %s 失败：镜像缓存尚未同步，请稍后重试（%s）", entry.Name, name, err)
+	}
+	return fmt.Errorf("下载 %s 的 %s 失败：%s", entry.Name, name, err)
+}
+
+func (engine *nativeEngine) tryFetchIndexedFile(ctx context.Context, entry moduleIndexEntry, mirror int, name string, limit int) ([]byte, error) {
 	filePath := name
 	if entry.Path != "" {
 		filePath = strings.Trim(entry.Path, "/") + "/" + name
 	}
+	ref := indexedFileRef(entry)
 	var failures []string
 	for offset := range moduleFileAddresses {
 		pattern := moduleFileAddresses[(mirror+offset)%len(moduleFileAddresses)]
-		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, filePath), limit)
+		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, ref, filePath), limit)
 		if err == nil {
 			sum := sha256.Sum256(data)
 			if hex.EncodeToString(sum[:]) == entry.SHA256[name] {

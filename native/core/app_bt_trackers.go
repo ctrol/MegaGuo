@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	btMaxUserTrackers   = 50
-	btMaxTrackerURLLen  = 512
+	btMaxUserTrackers    = 50
+	btMaxTrackerURLLen   = 512
 	btUserTrackerPerTier = 8
 )
 

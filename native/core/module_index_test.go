@@ -117,3 +117,60 @@ func TestModuleIndexMirrorsMatchFilePatterns(t *testing.T) {
 		t.Fatalf("index mirrors (%d) != file mirrors (%d)", len(moduleIndexAddresses), len(moduleFileAddresses))
 	}
 }
+
+func TestModuleIndexRefPinnedRetryWhenCachesDiverge(t *testing.T) {
+	example := filepath.Join("..", "module_example", "jsexample")
+	content := map[string][]byte{}
+	sums := map[string]string{}
+	for _, name := range []string{moduleManifest, moduleEntry} {
+		data, err := os.ReadFile(filepath.Join(example, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		content[name], sums[name] = data, hex.EncodeToString(sum[:])
+	}
+	commit := strings.Repeat("ab", 20)
+	entry := func(ref, tag string, hashes map[string]string) moduleIndexEntry {
+		return moduleIndexEntry{ID: "jsexample", Name: "jsexample", Version: "1.0.0", API: moduleAPIVersion, Repo: "owner/jsexample", Tag: tag, Ref: ref, SHA256: hashes}
+	}
+	staleSum := map[string]string{}
+	for name, sum := range sums {
+		staleSum[name] = strings.Repeat("f", 62) + sum[:2]
+	}
+	stale, _ := json.Marshal(map[string]any{"format": moduleIndexFormat, "modules": []moduleIndexEntry{entry("", "main", staleSum)}})
+	fresh, _ := json.Marshal(map[string]any{"format": moduleIndexFormat, "modules": []moduleIndexEntry{entry(commit, "main", sums)}})
+	var indexHits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		parts := strings.Split(request.URL.Path, "/")
+		switch {
+		case request.URL.Path == "/index.json":
+			if indexHits.Add(1) == 1 {
+				_, _ = writer.Write(stale)
+			} else {
+				_, _ = writer.Write(fresh)
+			}
+		case len(parts) == 6 && parts[1] == "files" && parts[2] == "owner" && parts[3] == "jsexample":
+			_, _ = writer.Write(content[parts[5]])
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	t.Cleanup(server.Close)
+	addresses, patterns := moduleIndexAddresses, moduleFileAddresses
+	moduleIndexAddresses = []string{server.URL + "/index.json"}
+	moduleFileAddresses = []string{server.URL + "/files/%s/%s/%s"}
+	t.Cleanup(func() { moduleIndexAddresses, moduleFileAddresses = addresses, patterns })
+
+	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
+	if info, err := engine.prepareModule(context.Background(), "", "", "jsexample", false); err != nil || info.ID != "jsexample" || indexHits.Load() < 2 {
+		t.Fatalf("prepare = %+v, %v, index hits %d", info, err, indexHits.Load())
+	}
+	pinned := indexedFileRef(moduleIndexEntry{Tag: "main", Ref: commit})
+	if pinned != commit {
+		t.Fatalf("indexedFileRef = %q", pinned)
+	}
+	if fallback := indexedFileRef(moduleIndexEntry{Tag: "main", Ref: "short"}); fallback != "main" {
+		t.Fatalf("indexedFileRef fallback = %q", fallback)
+	}
+}

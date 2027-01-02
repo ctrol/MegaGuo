@@ -445,9 +445,9 @@ type countingBTEngine struct {
 }
 
 func (e *countingBTEngine) Resolve(context.Context, btSource) (btTorrent, error) { return nil, nil }
-func (e *countingBTEngine) Status(string) (map[string]any, bool)                { return nil, false }
-func (e *countingBTEngine) Cancel(string) bool                                  { return false }
-func (e *countingBTEngine) SetExtraTrackers([][]string)                         {}
+func (e *countingBTEngine) Status(string) (map[string]any, bool)                 { return nil, false }
+func (e *countingBTEngine) Cancel(string) bool                                   { return false }
+func (e *countingBTEngine) SetExtraTrackers([][]string)                          {}
 func (e *countingBTEngine) Close() error {
 	e.closed.Add(1)
 	return nil

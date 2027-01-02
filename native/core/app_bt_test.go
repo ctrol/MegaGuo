@@ -63,7 +63,7 @@ func (m *mockBTEngine) Cancel(hash string) bool {
 	return m.status != nil
 }
 func (m *mockBTEngine) SetExtraTrackers([][]string) {}
-func (m *mockBTEngine) Close() error                 { return nil }
+func (m *mockBTEngine) Close() error                { return nil }
 
 func TestNormalizeBTAddress(t *testing.T) {
 	const hash = "0123456789abcdef0123456789abcdef01234567"
