@@ -760,9 +760,12 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     final openedAt = _openedAt;
+    // HLS/磁力源加载可能远超半分钟（慢 CDN、慢 swarm），窗口太短会导致
+    // 「加载完成后停在暂停态」；放宽到 3 分钟，用户主动暂停会清空播放意图，
+    // 不会误触发。
     if (openedAt == null ||
-        DateTime.now().difference(openedAt) > const Duration(seconds: 25) ||
-        _autoplayNudgeAttempts >= 25) {
+        DateTime.now().difference(openedAt) > const Duration(minutes: 3) ||
+        _autoplayNudgeAttempts >= 200) {
       stop();
       return;
     }

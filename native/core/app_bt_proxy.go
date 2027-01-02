@@ -83,7 +83,10 @@ func btSocks5Dialer(proxyURL *url.URL) (dialer.T, error) {
 	return dialer.NewSocks5(address, auth), nil
 }
 
-// btProxyConfig 配置 BT 客户端的代理出站；返回的 dialer 在 NewClient 之后通过 AddDialer 注册。
+// btProxyConfig 配置 BT 客户端的代理出站。策略是「发现走代理、传输走直连」：
+// tracker 公告经过代理保证在受限网络下也能发现 peer，而 BT 的大流量 peer
+// 数据（TCP + uTP）始终直连——穿代理的传输速度会被代理质量限制住，是磁力
+// 播放卡慢的主因。DHT 本身是 UDP，始终直连。
 func btProxyConfig(config *torrent.ClientConfig, proxyURL *url.URL) (torrent.Dialer, error) {
 	if proxyURL == nil {
 		return nil, nil
@@ -95,9 +98,11 @@ func btProxyConfig(config *torrent.ClientConfig, proxyURL *url.URL) (torrent.Dia
 		if err != nil {
 			return nil, err
 		}
-		// 关闭默认直连拨号器，避免绕过代理泄露 BT 连接。
-		config.DialForPeerConns = false
 		config.TrackerDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(network, "udp") {
+				// SOCKS5 拨号器不支持 UDP ASSOCIATE，UDP tracker 直连。
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}
 			return d.Dial(ctx, addr)
 		}
 		return d, nil
@@ -110,10 +115,7 @@ func btProxyConfig(config *torrent.ClientConfig, proxyURL *url.URL) (torrent.Dia
 			}
 			return d.Dial(ctx, addr)
 		}
-		// HTTP CONNECT 只承载 TCP，关闭 uTP 避免持续产生无法经代理的 UDP 连接。
-		config.DisableUTP = true
-		config.DialForPeerConns = false
-		return d, nil
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("BT 不支持 %s 代理", scheme)
 	}

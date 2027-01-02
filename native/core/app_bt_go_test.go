@@ -64,18 +64,20 @@ func TestBTProxyConfig(t *testing.T) {
 	if err != nil || dialer == nil {
 		t.Fatalf("socks5 代理配置失败: %v", err)
 	}
-	if config.DialForPeerConns || config.TrackerDialContext == nil {
-		t.Fatal("SOCKS5 模式应关闭默认直连拨号并设置 tracker 拨号")
+	// peer 数据连接必须保持默认直连（DialForPeerConns 不被关闭），只有
+	// tracker 公告走代理；否则磁力播放的大流量传输会被代理质量拖垮。
+	if !config.DialForPeerConns || config.TrackerDialContext == nil {
+		t.Fatal("SOCKS5 模式应保持 peer 直连并设置 tracker 走代理")
 	}
 
 	httpURL, _ := url.Parse("http://127.0.0.1:8080")
 	config = torrent.NewDefaultClientConfig()
 	dialer, err = btProxyConfig(config, httpURL)
-	if err != nil || dialer == nil {
-		t.Fatalf("http 代理配置失败: %v", err)
+	if err != nil || dialer != nil {
+		t.Fatalf("http 代理不应注册 peer 拨号器: %v", err)
 	}
-	if config.HTTPProxy == nil || !config.DisableUTP || config.DialForPeerConns {
-		t.Fatal("HTTP 代理模式应配置 HTTPProxy、关闭 uTP 与默认直连拨号")
+	if config.HTTPProxy == nil || config.DisableUTP || !config.DialForPeerConns {
+		t.Fatal("HTTP 代理模式应配置 HTTPProxy、保持 uTP 与 peer 直连")
 	}
 }
 
